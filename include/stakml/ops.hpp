@@ -65,18 +65,20 @@ inline Tensor add(std::shared_ptr<Tensor> a, std::shared_ptr<Tensor> b) {
     result.op_name_ = "add";
     result.inputs_  = {a, b};
 
-    result.grad();                   // create the gradient buffer
-    auto grad_out = result.grad_;    // this will hold dL/dc
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
 
     result.backward_fn_ = [a, b, grad_out]() {
+        // d_a += d_out, d_b += d_out
+        // grad_out holds dL/d_result, we push dL/da and dL/db into a->grad() and b->grad()
         size_t n = a->num_elements();
-        const float* g  = grad_out->raw_ptr();
-        float*       ga = a->grad().raw_ptr();
-        float*       gb = b->grad().raw_ptr();
-
+        const float* gop = grad_out->raw_ptr();
+        float*       gap = a->grad().raw_ptr();   // accumulate
+        float*       gbp = b->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; ++i) {
-            ga[i] += g[i];
-            gb[i] += g[i];
+            gap[i] += gop[i];
+            gbp[i] += gop[i];
         }
     };
 
