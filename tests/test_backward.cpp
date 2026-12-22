@@ -245,6 +245,28 @@ void test_backward_on_leaf() {
         ASSERT_NEAR(x->grad_->raw_ptr()[i], 1.0f, 1e-5f);
 }
 
+void test_add_backward_gradcheck() {
+    auto a = std::make_shared<Tensor>(std::vector<size_t>{1, 3},
+                                      std::vector<float>{0.5f, -0.3f, 1.2f});
+    auto b = std::make_shared<Tensor>(std::vector<size_t>{1, 3},
+                                      std::vector<float>{-0.7f, 0.2f, 0.9f});
+    float w[3] = {0.3f, -1.1f, 0.7f};
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::add(a, b);
+        float s = 0.0f;
+        for (size_t i = 0; i < 3; ++i) s += y.raw_ptr()[i] * w[i];
+        return s;
+    };
+
+    Tensor y = ops::add(a, b);
+    for (size_t i = 0; i < 3; ++i) y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(a, loss_fn);
+    grad_check(b, loss_fn);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
     std::cout << "══════════════════════════════════════════\n";
@@ -267,6 +289,7 @@ int main() {
 
     std::cout << "\n── edge cases ────────────────────────────\n";
     RUN_TEST(test_backward_on_leaf);
+    RUN_TEST(test_add_backward_gradcheck);
 
     std::cout << "\n══════════════════════════════════════════\n";
     std::cout << "  " << pass_count << " / " << (pass_count + fail_count) << " passed\n";

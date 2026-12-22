@@ -64,6 +64,22 @@ inline Tensor add(std::shared_ptr<Tensor> a, std::shared_ptr<Tensor> b) {
     Tensor result = *a + *b;
     result.op_name_ = "add";
     result.inputs_  = {a, b};
+
+    result.grad();                   // create the gradient buffer
+    auto grad_out = result.grad_;    // this will hold dL/dc
+
+    result.backward_fn_ = [a, b, grad_out]() {
+        size_t n = a->num_elements();
+        const float* g  = grad_out->raw_ptr();
+        float*       ga = a->grad().raw_ptr();
+        float*       gb = b->grad().raw_ptr();
+
+        for (size_t i = 0; i < n; ++i) {
+            ga[i] += g[i];
+            gb[i] += g[i];
+        }
+    };
+
     return result;
 }
 
