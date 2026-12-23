@@ -320,6 +320,9 @@ struct GPT {
                 cfg.d_model, cfg.n_heads, cfg.d_ff, /*causal=*/true));
         ln_f    = std::make_shared<LayerNorm>(cfg.d_model);
         lm_head = std::make_shared<Linear>(cfg.d_model, cfg.vocab_size);
+        lm_head->W = std::make_shared<Tensor>(
+            Tensor::randn({cfg.d_model, cfg.vocab_size}, 0.0f, cfg.emb_std));
+        lm_head->W->requires_grad_ = true;
     }
 
     // ids: flat {B, T} integer token ids in [0, vocab_size), with T <= block_size.
