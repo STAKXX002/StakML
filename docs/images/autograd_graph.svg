@@ -1,99 +1,154 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430" width="720" height="430" role="img" aria-labelledby="title desc">
-  <title id="title">StakML Autograd Computation Graph</title>
-  <desc id="desc">DAG from leaf tensors x, W, and b through matmul, add_bias, relu, log_softmax, and nll_loss.</desc>
-  <style>
-    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
-    .leaf { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.5; }
-    .op { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
-    .loss { fill: #ffebe9; stroke: #cf222e; stroke-width: 1.5; }
-    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
-    .label { fill: #1f2328; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; }
-    .note { fill: #57606a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-    .edge { stroke: #57606a; stroke-width: 1.8; fill: none; }
-    .edge-head { fill: #57606a; }
-    .bwd { fill: #8250df; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12px; font-weight: 600; }
-    .bwd-line { stroke: #8250df; stroke-width: 1.8; stroke-dasharray: 5 4; fill: none; }
-    .bwd-head { fill: #8250df; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; stroke: #30363d; }
-      .leaf { fill: #161b22; stroke: #8b949e; }
-      .op { fill: #0c2d6b; stroke: #58a6ff; }
-      .loss { fill: #490202; stroke: #f85149; }
-      .heading { fill: #e6edf3; }
-      .label { fill: #e6edf3; }
-      .note { fill: #8b949e; }
-      .edge { stroke: #8b949e; }
-      .edge-head { fill: #8b949e; }
-      .bwd { fill: #d2a8ff; }
-      .bwd-line { stroke: #d2a8ff; }
-      .bwd-head { fill: #d2a8ff; }
-    }
-  </style>
-  <rect class="bg" x="1" y="1" width="718" height="428" rx="10"/>
-  <text class="heading" x="360" y="32" text-anchor="middle">Dynamic Computation Graph (Forward ↓ / Backward ↑)</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 426" width="880" height="426" role="img" aria-labelledby="title desc">
+  <title id="title">Autograd Computation Graph (Forward and Backward)</title>
+  <desc id="desc">Separate forward and backward rows for a Linear, ReLU, log_softmax, and nll_loss pipeline with tensor shapes in subtitles.</desc>
 
-  <!-- Leaves x and W -->
-  <rect class="leaf" x="118" y="54" width="84" height="38" rx="8"/>
-  <text class="label" x="160" y="78" text-anchor="middle">x (leaf)</text>
+  <!-- White background so diagram reads cleanly in dark mode -->
+  <rect x="0" y="0" width="880" height="426" fill="#ffffff"/>
 
-  <rect class="leaf" x="278" y="54" width="84" height="38" rx="8"/>
-  <text class="label" x="320" y="78" text-anchor="middle">W (leaf)</text>
+  <!-- ═══ Group 1: Forward pass ═══ -->
+  <rect x="24" y="20" width="832" height="170" rx="12" fill="#f8f9fa" stroke="#9aa0a6" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="42" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="12">Forward pass: records op_name_ and inputs_ (shared_ptr&lt;Tensor&gt;)</text>
 
-  <!-- Edges to matmul -->
-  <line class="edge" x1="160" y1="92" x2="215" y2="119"/>
-  <polygon class="edge-head" points="211,112 221,122 207,121"/>
-  <line class="edge" x1="320" y1="92" x2="265" y2="119"/>
-  <polygon class="edge-head" points="269,112 259,122 273,121"/>
+  <!-- Leaf inputs x, W -->
+  <rect x="44" y="56" width="96" height="44" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="92" y="75" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">x (leaf)</text>
+  <text x="92" y="91" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(N, in)</text>
+
+  <rect x="44" y="110" width="96" height="44" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="92" y="129" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">W (leaf)</text>
+  <text x="92" y="145" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(in, C)</text>
+
+  <!-- Orthogonal arrows x, W -> matmul -->
+  <line x1="140" y1="78" x2="156" y2="78" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="156" y1="78" x2="156" y2="94" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="156" y1="94" x2="167" y2="94" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="166,90 174,94 166,98" fill="#5f6368"/>
+  <line x1="140" y1="132" x2="156" y2="132" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="156" y1="132" x2="156" y2="116" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="156" y1="116" x2="167" y2="116" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="166,112 174,116 166,120" fill="#5f6368"/>
 
   <!-- matmul -->
-  <rect class="op" x="155" y="122" width="170" height="40" rx="8"/>
-  <text class="label" x="240" y="147" text-anchor="middle">matmul</text>
-  <text class="note" x="346" y="147">op_name_="matmul", inputs_={x, W}</text>
+  <rect x="174" y="79" width="110" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="229" y="101" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">matmul</text>
+  <text x="229" y="118" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">out: (N, C)</text>
 
-  <!-- Leaf b -->
-  <rect class="leaf" x="55" y="188" width="78" height="40" rx="8"/>
-  <text class="label" x="94" y="213" text-anchor="middle">b (leaf)</text>
-  <line class="edge" x1="133" y1="208" x2="148" y2="208"/>
-  <polygon class="edge-head" points="145,203 155,208 145,213"/>
+  <line x1="284" y1="105" x2="303" y2="105" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="302,101 310,105 302,109" fill="#0f766e"/>
 
-  <!-- Edge matmul -> add_bias -->
-  <line class="edge" x1="240" y1="162" x2="240" y2="181"/>
-  <polygon class="edge-head" points="235,178 245,178 240,187"/>
+  <!-- Leaf b below add_bias -->
+  <rect x="310" y="142" width="110" height="36" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="365" y="158" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">b (leaf)</text>
+  <text x="365" y="172" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">(1, C)</text>
+  <line x1="365" y1="142" x2="365" y2="138" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="361,139 369,139 365,131" fill="#5f6368"/>
 
   <!-- add_bias -->
-  <rect class="op" x="155" y="188" width="170" height="40" rx="8"/>
-  <text class="label" x="240" y="213" text-anchor="middle">add_bias</text>
-  <text class="note" x="346" y="213">op_name_="add_bias", inputs_={xW, b}</text>
+  <rect x="310" y="79" width="110" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="365" y="101" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">add_bias</text>
+  <text x="365" y="118" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">out: (N, C)</text>
 
-  <!-- Edge add_bias -> relu -->
-  <line class="edge" x1="240" y1="228" x2="240" y2="247"/>
-  <polygon class="edge-head" points="235,244 245,244 240,253"/>
+  <line x1="420" y1="105" x2="439" y2="105" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="438,101 446,105 438,109" fill="#0f766e"/>
 
   <!-- relu -->
-  <rect class="op" x="155" y="254" width="170" height="40" rx="8"/>
-  <text class="label" x="240" y="279" text-anchor="middle">relu</text>
-  <text class="note" x="346" y="279">op_name_="relu", inputs_={z}</text>
+  <rect x="446" y="79" width="104" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="498" y="101" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">relu</text>
+  <text x="498" y="118" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">out: (N, C)</text>
 
-  <!-- Edge relu -> log_softmax -->
-  <line class="edge" x1="240" y1="294" x2="240" y2="313"/>
-  <polygon class="edge-head" points="235,310 245,310 240,319"/>
+  <line x1="550" y1="105" x2="569" y2="105" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="568,101 576,105 568,109" fill="#0f766e"/>
 
   <!-- log_softmax -->
-  <rect class="op" x="155" y="320" width="170" height="40" rx="8"/>
-  <text class="label" x="240" y="345" text-anchor="middle">log_softmax</text>
-  <text class="note" x="346" y="345">saves result.data_ (lsp_data)</text>
+  <rect x="576" y="79" width="128" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="640" y="101" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">log_softmax</text>
+  <text x="640" y="118" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">out: (N, C) + data_</text>
 
-  <!-- Edge log_softmax -> nll_loss -->
-  <line class="edge" x1="240" y1="360" x2="240" y2="375"/>
-  <polygon class="edge-head" points="235,372 245,372 240,380"/>
+  <line x1="704" y1="105" x2="723" y2="105" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="722,101 730,105 722,109" fill="#0f766e"/>
+
+  <!-- labels below nll_loss -->
+  <rect x="730" y="142" width="106" height="36" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="783" y="158" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">labels</text>
+  <text x="783" y="172" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">(N)</text>
+  <line x1="783" y1="142" x2="783" y2="138" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="779,139 787,139 783,131" fill="#5f6368"/>
 
   <!-- nll_loss -->
-  <rect class="loss" x="155" y="381" width="170" height="36" rx="8"/>
-  <text class="label" x="240" y="404" text-anchor="middle">nll_loss (scalar)</text>
-  <text class="note" x="346" y="404">seeds grad_ into log_softmax output</text>
+  <rect x="730" y="79" width="106" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="783" y="101" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">nll_loss</text>
+  <text x="783" y="118" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">scalar float</text>
 
-  <!-- Backward flow arrow on left -->
-  <line class="bwd-line" x1="34" y1="398" x2="34" y2="72"/>
-  <polygon class="bwd-head" points="28,76 40,76 34,64"/>
-  <text class="bwd" x="24" y="235" text-anchor="middle" transform="rotate(-90 24 235)">backward() order</text>
+  <!-- ═══ Group 2: Backward pass ═══ -->
+  <rect x="24" y="208" width="832" height="170" rx="12" fill="#f2fbfa" stroke="#4fa39a" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="230" fill="#0f766e" font-family="Ubuntu, Arial, sans-serif" font-size="12">Backward pass: lp-&gt;backward() runs topological sort and fires backward_fn_ in reverse order</text>
+
+  <!-- Seeded grad -->
+  <rect x="44" y="254" width="114" height="54" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="101" y="277" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">lp-&gt;grad_</text>
+  <text x="101" y="294" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">(N, C), -1/N at labels</text>
+
+  <line x1="158" y1="281" x2="177" y2="281" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="176,277 184,281 176,285" fill="#5f6368"/>
+
+  <!-- log_softmax bwd -->
+  <rect x="184" y="254" width="128" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="248" y="277" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">log_softmax bwd</text>
+  <text x="248" y="294" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">g - exp(s)·sum(g)</text>
+
+  <line x1="312" y1="281" x2="331" y2="281" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="330,277 338,281 330,285" fill="#0f766e"/>
+
+  <!-- relu bwd -->
+  <rect x="338" y="254" width="104" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="390" y="277" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">relu bwd</text>
+  <text x="390" y="294" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">g · (z &gt; 0)</text>
+
+  <line x1="442" y1="281" x2="461" y2="281" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="460,277 468,281 460,285" fill="#0f766e"/>
+
+  <!-- add_bias bwd -->
+  <rect x="468" y="254" width="118" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="527" y="277" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">add_bias bwd</text>
+  <text x="527" y="294" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">dx: (N,C), db: (1,C)</text>
+
+  <!-- b.grad_ output below add_bias bwd -->
+  <line x1="527" y1="308" x2="527" y2="322" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="523,321 531,321 527,329" fill="#0f766e"/>
+  <rect x="468" y="329" width="118" height="36" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="527" y="345" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">b.grad_</text>
+  <text x="527" y="359" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">(1, C), += sum</text>
+
+  <line x1="586" y1="281" x2="605" y2="281" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="604,277 612,281 604,285" fill="#0f766e"/>
+
+  <!-- matmul bwd -->
+  <rect x="612" y="254" width="102" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="663" y="277" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">matmul bwd</text>
+  <text x="663" y="294" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">A_BT, AT_B</text>
+
+  <!-- Orthogonal split to x.grad_ and W.grad_ -->
+  <line x1="714" y1="274" x2="730" y2="274" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="730" y1="274" x2="730" y2="262" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="730" y1="262" x2="739" y2="262" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="738,258 746,262 738,266" fill="#0f766e"/>
+
+  <line x1="714" y1="288" x2="730" y2="288" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="730" y1="288" x2="730" y2="302" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="730" y1="302" x2="739" y2="302" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="738,298 746,302 738,306" fill="#0f766e"/>
+
+  <!-- Leaf grads -->
+  <rect x="746" y="246" width="90" height="32" rx="8" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="791" y="266" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="11" font-weight="500">x.grad_ (N,in)</text>
+
+  <rect x="746" y="286" width="90" height="32" rx="8" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="791" y="306" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="11" font-weight="500">W.grad_ (in,C)</text>
+
+  <!-- ═══ Legend (only styles used) ═══ -->
+  <rect x="24" y="396" width="16" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="46" y="406" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Tensor / data</text>
+
+  <rect x="150" y="396" width="16" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="172" y="406" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Op / computation</text>
 </svg>

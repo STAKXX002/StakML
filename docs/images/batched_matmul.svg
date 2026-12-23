@@ -1,66 +1,169 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-labelledby="title desc">
-  <title id="title">Batched 3-D Matrix Multiply and Autograd</title>
-  <desc id="desc">3-D batched matmul (B,M,K) @ (B,K,N) -> (B,M,N) with per-batch slice math, gradient shapes, and OpenMP dispatch.</desc>
-  <style>
-    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
-    .slice-a { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.6; }
-    .slice-b { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.6; }
-    .slice-c { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.6; }
-    .panel { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.3; }
-    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
-    .label { fill: #1f2328; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; }
-    .small { fill: #424a53; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-    .op { fill: #57606a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 20px; font-weight: 700; }
-    .caption { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12.5px; font-weight: 600; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; stroke: #30363d; }
-      .slice-a { fill: #0c2d6b; stroke: #58a6ff; }
-      .slice-b { fill: #0f2d1a; stroke: #3fb950; }
-      .slice-c { fill: #2f2305; stroke: #d29922; }
-      .panel { fill: #161b22; stroke: #30363d; }
-      .heading { fill: #e6edf3; }
-      .label { fill: #e6edf3; }
-      .small { fill: #c9d1d9; }
-      .op { fill: #8b949e; }
-      .caption { fill: #e6edf3; }
-    }
-  </style>
-  <rect class="bg" x="1" y="1" width="758" height="298" rx="10"/>
-  <text class="heading" x="380" y="34" text-anchor="middle">Batched 3-D Matmul: (B, M, K) @ (B, K, N) → (B, M, N)</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 924 462" width="924" height="462" role="img" aria-labelledby="title desc">
+  <title id="title">Batched 3-D Matmul Forward and Backward</title>
+  <desc id="desc">Separate forward and backward rows for batched 3-D matmul (B,M,K) @ (B,K,N) to (B,M,N), including validation error path and either/or OpenMP dispatch.</desc>
 
-  <!-- Tensor A stack -->
-  <rect class="slice-a" x="92" y="64" width="110" height="72" rx="4"/>
-  <rect class="slice-a" x="78" y="76" width="110" height="72" rx="4"/>
-  <rect class="slice-a" x="64" y="88" width="110" height="72" rx="4"/>
-  <text class="label" x="119" y="129" text-anchor="middle">A[b]: M×K</text>
-  <text class="label" x="130" y="184" text-anchor="middle">A (B, M, K)</text>
+  <!-- White background so diagram reads cleanly in dark mode -->
+  <rect x="0" y="0" width="924" height="462" fill="#ffffff"/>
 
-  <text class="op" x="248" y="128" text-anchor="middle">@</text>
+  <!-- ═══ Group 1: Forward pass ═══ -->
+  <rect x="24" y="20" width="876" height="196" rx="12" fill="#f8f9fa" stroke="#9aa0a6" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="42" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="12">Forward pass: ops::matmul(a, b) — contiguous 3-D tensors, matching B</text>
 
-  <!-- Tensor B stack -->
-  <rect class="slice-b" x="320" y="64" width="90" height="84" rx="4"/>
-  <rect class="slice-b" x="306" y="76" width="90" height="84" rx="4"/>
-  <rect class="slice-b" x="292" y="88" width="90" height="84" rx="4"/>
-  <text class="label" x="337" y="135" text-anchor="middle">W[b]: K×N</text>
-  <text class="label" x="348" y="196" text-anchor="middle">W (B, K, N)</text>
+  <!-- Inputs a, b -->
+  <rect x="44" y="58" width="114" height="46" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="101" y="78" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Input a</text>
+  <text x="101" y="95" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, M, K)</text>
 
-  <text class="op" x="458" y="128" text-anchor="middle">=</text>
+  <rect x="44" y="118" width="114" height="46" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="101" y="138" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Input b</text>
+  <text x="101" y="155" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, K, N)</text>
 
-  <!-- Tensor C stack -->
-  <rect class="slice-c" x="530" y="64" width="120" height="72" rx="4"/>
-  <rect class="slice-c" x="516" y="76" width="120" height="72" rx="4"/>
-  <rect class="slice-c" x="502" y="88" width="120" height="72" rx="4"/>
-  <text class="label" x="562" y="129" text-anchor="middle">C[b]: M×N</text>
-  <text class="label" x="574" y="184" text-anchor="middle">C (B, M, N)</text>
+  <!-- Orthogonal arrows a, b -> Validate -->
+  <line x1="158" y1="81" x2="174" y2="81" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="174" y1="81" x2="174" y2="100" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="174" y1="100" x2="185" y2="100" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="184,96 192,100 184,104" fill="#5f6368"/>
+  <line x1="158" y1="141" x2="174" y2="141" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="174" y1="141" x2="174" y2="122" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="174" y1="122" x2="185" y2="122" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="184,118 192,122 184,126" fill="#5f6368"/>
 
-  <!-- Bottom info panels -->
-  <rect class="panel" x="36" y="214" width="330" height="68" rx="8"/>
-  <text class="caption" x="54" y="236">Backward (independent per batch b)</text>
-  <text class="small" x="54" y="255">dA[b] = dC[b] @ W[b]ᵀ   →  dA: (B, M, K)</text>
-  <text class="small" x="54" y="272">dW[b] = A[b]ᵀ @ dC[b]   →  dW: (B, K, N)</text>
+  <!-- Validate -->
+  <rect x="192" y="81" width="128" height="60" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="256" y="107" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Validate</text>
+  <text x="256" y="125" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">contig, B, K match</text>
 
-  <rect class="panel" x="394" y="214" width="330" height="68" rx="8"/>
-  <text class="caption" x="412" y="236">OpenMP Dispatch (contiguous 3-D only)</text>
-  <text class="small" x="412" y="255">B ≥ threads → parallel over batch b</text>
-  <text class="small" x="412" y="272">B &lt; threads → parallel inside each matmul</text>
+  <!-- Error path down from Validate -->
+  <line x1="256" y1="141" x2="256" y2="153" stroke="#d9534f" stroke-width="1.3"/>
+  <polygon points="252,152 260,152 256,160" fill="#d9534f"/>
+  <rect x="178" y="160" width="156" height="44" rx="10" fill="#fdecea" stroke="#d9534f" stroke-width="1.2"/>
+  <text x="256" y="179" text-anchor="middle" fill="#8b1f1c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">std::runtime_error</text>
+  <text x="256" y="195" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">non-contig or bad shape</text>
+
+  <!-- Validate -> OpenMP dispatch -->
+  <line x1="320" y1="111" x2="345" y2="111" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="344,107 352,111 344,115" fill="#0f766e"/>
+
+  <!-- OpenMP dispatch -->
+  <rect x="352" y="81" width="136" height="60" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="420" y="107" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">OpenMP dispatch</text>
+  <text x="420" y="125" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">compare B vs threads</text>
+
+  <!-- Either/or branch label and orthogonal split -->
+  <text x="518" y="114" text-anchor="middle" fill="#0f766e" font-family="Ubuntu, Arial, sans-serif" font-size="10.5" font-weight="500">either / or</text>
+  <line x1="488" y1="96" x2="518" y2="96" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="518" y1="96" x2="518" y2="81" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="518" y1="81" x2="541" y2="81" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="540,77 548,81 540,85" fill="#0f766e"/>
+
+  <line x1="488" y1="126" x2="518" y2="126" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="518" y1="126" x2="518" y2="141" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="518" y1="141" x2="541" y2="141" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="540,137 548,141 540,145" fill="#0f766e"/>
+
+  <!-- Parallel over batches -->
+  <rect x="548" y="58" width="194" height="46" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="645" y="78" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Parallel over batches</text>
+  <text x="645" y="95" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">B &gt;= threads (inner seq)</text>
+
+  <!-- Parallel inside each batch -->
+  <rect x="548" y="118" width="194" height="46" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="645" y="138" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Parallel inside each batch</text>
+  <text x="645" y="155" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">B &lt; threads (batch seq)</text>
+
+  <!-- Merge -> Output c -->
+  <line x1="742" y1="81" x2="758" y2="81" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="758" y1="81" x2="758" y2="100" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="758" y1="100" x2="767" y2="100" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="766,96 774,100 766,104" fill="#0f766e"/>
+  <line x1="742" y1="141" x2="758" y2="141" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="758" y1="141" x2="758" y2="122" stroke="#0f766e" stroke-width="1.3"/>
+  <line x1="758" y1="122" x2="767" y2="122" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="766,118 774,122 766,126" fill="#0f766e"/>
+
+  <!-- Output c -->
+  <rect x="774" y="81" width="106" height="60" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="827" y="107" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Output c</text>
+  <text x="827" y="125" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, M, N)</text>
+
+  <!-- ═══ Group 2: Backward pass ═══ -->
+  <rect x="24" y="236" width="876" height="176" rx="12" fill="#f2fbfa" stroke="#4fa39a" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="258" fill="#0f766e" font-family="Ubuntu, Arial, sans-serif" font-size="12">Backward pass: ops::matmul backward_fn_ — independent per batch slice, no copy</text>
+
+  <!-- Upstream dC -->
+  <rect x="44" y="302" width="128" height="56" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="108" y="326" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Upstream dC</text>
+  <text x="108" y="344" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, M, N)</text>
+
+  <!-- Split dC -> matmul_A_BT and matmul_AT_B -->
+  <line x1="172" y1="318" x2="200" y2="318" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="200" y1="318" x2="200" y2="298" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="200" y1="298" x2="225" y2="298" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="224,294 232,298 224,302" fill="#5f6368"/>
+  <line x1="172" y1="342" x2="200" y2="342" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="200" y1="342" x2="200" y2="364" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="200" y1="364" x2="225" y2="364" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="224,360 232,364 224,368" fill="#5f6368"/>
+
+  <!-- Upper backward row: dA -->
+  <rect x="232" y="272" width="194" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="329" y="294" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">dC.matmul_A_BT(*b)</text>
+  <text x="329" y="311" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B,M,N) @ (B,K,N).T</text>
+
+  <line x1="426" y1="298" x2="459" y2="298" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="458,294 466,298 458,302" fill="#0f766e"/>
+
+  <rect x="466" y="272" width="114" height="52" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="523" y="294" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">dA</text>
+  <text x="523" y="311" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, M, K)</text>
+
+  <line x1="580" y1="298" x2="613" y2="298" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="612,294 620,298 612,302" fill="#5f6368"/>
+
+  <rect x="620" y="272" width="116" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="678" y="294" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">accumulate</text>
+  <text x="678" y="311" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">+= (B·M·K)</text>
+
+  <line x1="736" y1="298" x2="767" y2="298" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="766,294 774,298 766,302" fill="#0f766e"/>
+
+  <rect x="774" y="272" width="106" height="52" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="827" y="294" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">a-&gt;grad_</text>
+  <text x="827" y="311" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, M, K)</text>
+
+  <!-- Lower backward row: dB -->
+  <rect x="232" y="338" width="194" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="329" y="360" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">a-&gt;matmul_AT_B(dC)</text>
+  <text x="329" y="377" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B,M,K).T @ (B,M,N)</text>
+
+  <line x1="426" y1="364" x2="459" y2="364" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="458,360 466,364 458,368" fill="#0f766e"/>
+
+  <rect x="466" y="338" width="114" height="52" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="523" y="360" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">dB</text>
+  <text x="523" y="377" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, K, N)</text>
+
+  <line x1="580" y1="364" x2="613" y2="364" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="612,360 620,364 612,368" fill="#5f6368"/>
+
+  <rect x="620" y="338" width="116" height="52" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="678" y="360" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">accumulate</text>
+  <text x="678" y="377" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">+= (B·K·N)</text>
+
+  <line x1="736" y1="364" x2="767" y2="364" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="766,360 774,364 766,368" fill="#0f766e"/>
+
+  <rect x="774" y="338" width="106" height="52" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="827" y="360" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">b-&gt;grad_</text>
+  <text x="827" y="377" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(B, K, N)</text>
+
+  <!-- ═══ Legend (only styles used) ═══ -->
+  <rect x="24" y="432" width="16" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="46" y="442" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Tensor / data</text>
+
+  <rect x="150" y="432" width="16" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="172" y="442" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Op / computation</text>
+
+  <rect x="302" y="432" width="16" height="12" rx="3" fill="#fdecea" stroke="#d9534f" stroke-width="1.2"/>
+  <text x="324" y="442" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Error path</text>
 </svg>

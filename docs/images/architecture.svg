@@ -1,59 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 364" width="760" height="364" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 264" width="820" height="264" role="img" aria-labelledby="title desc">
   <title id="title">StakML Architecture</title>
-  <desc id="desc">Four-layer architecture flowing from stakml::Tensor through ops, nn, and optim.</desc>
-  <style>
-    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
-    .layer-1 { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.5; }
-    .layer-2 { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
-    .layer-3 { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.5; }
-    .layer-4 { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.5; }
-    .code { fill: #1f2328; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; font-weight: 700; }
-    .desc { fill: #424a53; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
-    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
-    .arrow { stroke: #57606a; stroke-width: 2; fill: none; }
-    .arrow-head { fill: #57606a; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; stroke: #30363d; }
-      .layer-1 { fill: #161b22; stroke: #8b949e; }
-      .layer-2 { fill: #0c2d6b; stroke: #58a6ff; }
-      .layer-3 { fill: #0f2d1a; stroke: #3fb950; }
-      .layer-4 { fill: #2f2305; stroke: #d29922; }
-      .code { fill: #e6edf3; }
-      .desc { fill: #c9d1d9; }
-      .heading { fill: #e6edf3; }
-      .arrow { stroke: #8b949e; }
-      .arrow-head { fill: #8b949e; }
-    }
-  </style>
-  <rect class="bg" x="1" y="1" width="758" height="362" rx="10"/>
-  <text class="heading" x="380" y="34" text-anchor="middle">StakML Architecture</text>
+  <desc id="desc">Four core layers from stakml::Tensor through ops, nn, and optim, with optional GPU backends grouped below.</desc>
 
-  <!-- Layer 1 -->
-  <rect class="layer-1" x="60" y="54" width="640" height="52" rx="8"/>
-  <text class="code" x="86" y="85">stakml::Tensor</text>
-  <text class="desc" x="268" y="85">data storage, shape/strides, 2-D and batched 3-D matmul</text>
+  <!-- White background so diagram reads cleanly in dark mode -->
+  <rect x="0" y="0" width="820" height="264" fill="#ffffff"/>
 
-  <line class="arrow" x1="380" y1="106" x2="380" y2="128"/>
-  <polygon class="arrow-head" points="374,126 386,126 380,136"/>
+  <!-- ═══ Group 1: Core CPU library ═══ -->
+  <rect x="24" y="20" width="772" height="114" rx="12" fill="#f8f9fa" stroke="#9aa0a6" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="42" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="12">Core library (header-only C++17, OpenMP)</text>
 
-  <!-- Layer 2 -->
-  <rect class="layer-2" x="60" y="138" width="640" height="52" rx="8"/>
-  <text class="code" x="86" y="169">stakml::ops::*</text>
-  <text class="desc" x="268" y="169">functional layer: op_name_, inputs_, backward_fn_</text>
+  <rect x="44" y="56" width="164" height="58" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="126" y="80" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">stakml::Tensor</text>
+  <text x="126" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">storage, strides, matmul</text>
 
-  <line class="arrow" x1="380" y1="190" x2="380" y2="212"/>
-  <polygon class="arrow-head" points="374,210 386,210 380,220"/>
+  <line x1="208" y1="85" x2="225" y2="85" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="224,81 232,85 224,89" fill="#5f6368"/>
 
-  <!-- Layer 3 -->
-  <rect class="layer-3" x="60" y="222" width="640" height="52" rx="8"/>
-  <text class="code" x="86" y="253">stakml::nn::*</text>
-  <text class="desc" x="268" y="253">stateful layers (own parameters as shared_ptr&lt;Tensor&gt;)</text>
+  <rect x="232" y="56" width="164" height="58" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="314" y="80" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">stakml::ops::*</text>
+  <text x="314" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">op_name_, inputs_, bwd</text>
 
-  <line class="arrow" x1="380" y1="274" x2="380" y2="296"/>
-  <polygon class="arrow-head" points="374,294 386,294 380,304"/>
+  <line x1="396" y1="85" x2="413" y2="85" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="412,81 420,85 412,89" fill="#0f766e"/>
 
-  <!-- Layer 4 -->
-  <rect class="layer-4" x="60" y="306" width="640" height="44" rx="8"/>
-  <text class="code" x="86" y="333">stakml::optim::*</text>
-  <text class="desc" x="268" y="333">reads .grad_ buffers, updates weights in-place</text>
+  <rect x="420" y="56" width="164" height="58" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="502" y="80" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">stakml::nn::*</text>
+  <text x="502" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">Linear, Conv2d, Seq</text>
+
+  <line x1="584" y1="85" x2="601" y2="85" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="600,81 608,85 600,89" fill="#0f766e"/>
+
+  <rect x="608" y="56" width="168" height="58" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="692" y="80" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">stakml::optim::*</text>
+  <text x="692" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">SGD, Adam (in-place)</text>
+
+  <!-- ═══ Group 2: Optional GPU backends ═══ -->
+  <rect x="24" y="150" width="772" height="72" rx="12" fill="#f2fbfa" stroke="#4fa39a" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="170" fill="#0f766e" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Optional GPU backends (2-D paths; 3-D batched matmul runs on CPU)</text>
+
+  <line x1="126" y1="114" x2="126" y2="142" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="122,141 130,141 126,149" fill="#5f6368"/>
+
+  <rect x="44" y="178" width="164" height="34" rx="8" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="126" y="199" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">CUDA Phase 1 (cuBLAS)</text>
+
+  <rect x="232" y="178" width="184" height="34" rx="8" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="324" y="199" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">CUDA Phase 2 (not default)</text>
+
+  <rect x="440" y="178" width="160" height="34" rx="8" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="520" y="199" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">CUDA Phase 3 (planned)</text>
+
+  <rect x="624" y="178" width="152" height="34" rx="8" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="700" y="199" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12" font-weight="500">Vulkan matmul (WIP)</text>
+
+  <!-- ═══ Legend (only styles used) ═══ -->
+  <rect x="24" y="236" width="16" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="46" y="246" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Tensor / data</text>
+
+  <rect x="150" y="236" width="16" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="172" y="246" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Ops / layers / shipped backend</text>
+
+  <rect x="374" y="236" width="16" height="12" rx="3" fill="none" stroke="#80868b" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="396" y="246" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Dashed box: planned, WIP, or not wired as default</text>
 </svg>

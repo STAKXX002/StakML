@@ -1,52 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 226" width="720" height="226" role="img" aria-labelledby="title desc">
-  <title id="title">GPU Memory Hierarchy</title>
-  <desc id="desc">Approximate latency and bandwidth across GPU registers, shared memory, and global memory.</desc>
-  <style>
-    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
-    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
-    .name { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 700; }
-    .meta { fill: #57606a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-    .bar-reg { fill: #1a7f37; }
-    .bar-shm { fill: #0969da; }
-    .bar-gmem { fill: #cf222e; }
-    .track { fill: #eaeef2; }
-    .note { fill: #57606a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12px; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; stroke: #30363d; }
-      .heading { fill: #e6edf3; }
-      .name { fill: #e6edf3; }
-      .meta { fill: #8b949e; }
-      .bar-reg { fill: #3fb950; }
-      .bar-shm { fill: #58a6ff; }
-      .bar-gmem { fill: #f85149; }
-      .track { fill: #21262d; }
-      .note { fill: #8b949e; }
-    }
-  </style>
-  <rect class="bg" x="1" y="1" width="718" height="224" rx="10"/>
-  <text class="heading" x="360" y="34" text-anchor="middle">Typical GPU Memory Hierarchy (Latency &amp; Bandwidth)</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 330" width="820" height="330" role="img" aria-labelledby="title desc">
+  <title id="title">GPU Memory Hierarchy and Backend Status</title>
+  <desc id="desc">GPU registers, shared memory, and global memory latency/bandwidth, plus status of CUDA and Vulkan 2-D matmul backends.</desc>
 
-  <text class="note" x="44" y="64">Space</text>
-  <text class="note" x="190" y="64">Relative Latency (cycles)</text>
-  <text class="note" x="598" y="64">Bandwidth</text>
+  <!-- White background so diagram reads cleanly in dark mode -->
+  <rect x="0" y="0" width="820" height="330" fill="#ffffff"/>
 
-  <!-- Registers -->
-  <text class="name" x="44" y="96">Registers</text>
-  <rect class="track" x="190" y="81" width="380" height="20" rx="5"/>
-  <rect class="bar-reg" x="190" y="81" width="8" height="20" rx="4"/>
-  <text class="meta" x="582" y="96">~1 cycle</text>
+  <!-- ═══ Group 1: GPU memory hierarchy ═══ -->
+  <rect x="24" y="20" width="772" height="148" rx="12" fill="#f8f9fa" stroke="#9aa0a6" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="42" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="12">Typical discrete NVIDIA GPU memory hierarchy — matmul_tiled.cu uses TILE = 16 in shared mem</text>
 
-  <!-- Shared memory -->
-  <text class="name" x="44" y="134">Shared memory</text>
-  <rect class="track" x="190" y="119" width="380" height="20" rx="5"/>
-  <rect class="bar-shm" x="190" y="119" width="36" height="20" rx="5"/>
-  <text class="meta" x="582" y="134">~20 cyc, ~19 TB/s</text>
+  <rect x="44" y="56" width="210" height="58" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="149" y="80" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Registers</text>
+  <text x="149" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">~1 cycle (per thread)</text>
 
-  <!-- Global memory -->
-  <text class="name" x="44" y="172">Global (DRAM)</text>
-  <rect class="track" x="190" y="157" width="380" height="20" rx="5"/>
-  <rect class="bar-gmem" x="190" y="157" width="380" height="20" rx="5"/>
-  <text class="meta" x="582" y="172">~400 cyc, ~900 GB/s</text>
+  <line x1="254" y1="85" x2="293" y2="85" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="292,81 300,85 292,89" fill="#0f766e"/>
 
-  <text class="note" x="360" y="206" text-anchor="middle">Staging TILE×TILE (TILE = 16) blocks in shared memory cuts global reads by 16×.</text>
+  <rect x="300" y="56" width="216" height="58" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="408" y="80" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Shared memory (SRAM)</text>
+  <text x="408" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">~20 cycles · ~19 TB/s</text>
+
+  <line x1="516" y1="85" x2="555" y2="85" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="554,81 562,85 554,89" fill="#0f766e"/>
+
+  <rect x="562" y="56" width="214" height="58" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="669" y="80" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">Global memory (DRAM)</text>
+  <text x="669" y="98" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">~400 cycles · ~900 GB/s</text>
+
+  <!-- Relative latency bar -->
+  <text x="44" y="136" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">Relative latency:</text>
+  <rect x="44" y="143" width="10" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="60" y="153" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">Reg</text>
+
+  <rect x="116" y="143" width="44" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="166" y="153" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">Shared</text>
+
+  <rect x="236" y="143" width="490" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="734" y="153" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">Global</text>
+
+  <!-- ═══ Group 2: StakML GPU backend status ═══ -->
+  <rect x="24" y="186" width="772" height="104" rx="12" fill="#f2fbfa" stroke="#4fa39a" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="208" fill="#0f766e" font-family="Ubuntu, Arial, sans-serif" font-size="12">StakML GPU backend status (2-D ops; batched 3-D matmul runs on CPU)</text>
+
+  <rect x="44" y="220" width="166" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="127" y="243" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">CUDA Phase 1</text>
+  <text x="127" y="260" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">cuBLAS (STAKML_CUDA=ON)</text>
+
+  <rect x="228" y="220" width="174" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="315" y="243" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">CUDA Phase 2</text>
+  <text x="315" y="260" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">matmul_tiled (not default)</text>
+
+  <rect x="420" y="220" width="164" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="502" y="243" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">CUDA Phase 3</text>
+  <text x="502" y="260" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">fused ops (planned)</text>
+
+  <rect x="602" y="220" width="174" height="54" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="689" y="243" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="12.5" font-weight="500">Vulkan matmul</text>
+  <text x="689" y="260" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">vecadd ok; matmul WIP</text>
+
+  <!-- ═══ Legend (only styles used) ═══ -->
+  <rect x="24" y="304" width="16" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="46" y="314" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">On-chip memory / shipped default</text>
+
+  <rect x="256" y="304" width="16" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="278" y="314" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Off-chip DRAM</text>
+
+  <rect x="386" y="304" width="16" height="12" rx="3" fill="none" stroke="#80868b" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="408" y="314" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Dashed box: planned, WIP, or not wired as default</text>
 </svg>

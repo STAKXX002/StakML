@@ -1,60 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" aria-labelledby="title desc">
-  <title id="title">Blocked (Tiled) Matrix Multiply</title>
-  <desc id="desc">Submatrix tiles of A and B multiplied and accumulated into a tile of C.</desc>
-  <style>
-    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
-    .mat { fill: #f6f8fa; stroke: #8c959f; stroke-width: 1.5; }
-    .tile-a { fill: #ddf4ff; stroke: #0969da; stroke-width: 2; }
-    .tile-b { fill: #dafbe1; stroke: #1a7f37; stroke-width: 2; }
-    .tile-c { fill: #fff8c5; stroke: #9a6700; stroke-width: 2; }
-    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
-    .label { fill: #1f2328; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; }
-    .small { fill: #424a53; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12px; }
-    .op { fill: #57606a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 20px; font-weight: 700; }
-    .arrow { stroke: #57606a; stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; stroke: #30363d; }
-      .mat { fill: #161b22; stroke: #484f58; }
-      .tile-a { fill: #0c2d6b; stroke: #58a6ff; }
-      .tile-b { fill: #0f2d1a; stroke: #3fb950; }
-      .tile-c { fill: #2f2305; stroke: #d29922; }
-      .heading { fill: #e6edf3; }
-      .label { fill: #e6edf3; }
-      .small { fill: #c9d1d9; }
-      .op { fill: #8b949e; }
-      .arrow { stroke: #8b949e; }
-    }
-  </style>
-  <rect class="bg" x="1" y="1" width="718" height="298" rx="10"/>
-  <text class="heading" x="360" y="34" text-anchor="middle">Tiled Matrix Multiply (BLOCK = 64 → 16 KB per tile)</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" width="800" height="220" role="img" aria-labelledby="title desc">
+  <title id="title">Blocked (Tiled) CPU Matrix Multiply</title>
+  <desc id="desc">Data flow of matmul_2d_cpu using BLOCK=64 tiles of A and B to accumulate into C.</desc>
 
-  <!-- Matrix B (above C) -->
-  <rect class="mat" x="350" y="60" width="180" height="80" rx="4"/>
-  <rect class="tile-b" x="410" y="60" width="54" height="54" rx="2"/>
-  <text class="label" x="437" y="91" text-anchor="middle">B tile</text>
-  <text class="small" x="546" y="84">load once into L1,</text>
-  <text class="small" x="546" y="101">reuse BLOCK times</text>
-  <text class="label" x="440" y="52" text-anchor="middle">B (K × N)</text>
+  <!-- White background so diagram reads cleanly in dark mode -->
+  <rect x="0" y="0" width="800" height="220" fill="#ffffff"/>
 
-  <!-- Matrix A (left of C) -->
-  <rect class="mat" x="90" y="160" width="180" height="100" rx="4"/>
-  <rect class="tile-a" x="148" y="182" width="54" height="54" rx="2"/>
-  <text class="label" x="175" y="213" text-anchor="middle">A tile</text>
-  <text class="label" x="180" y="280" text-anchor="middle">A (M × K)</text>
-  <text class="small" x="175" y="150" text-anchor="middle">a_ik hoisted in register</text>
+  <!-- Group container -->
+  <rect x="24" y="20" width="752" height="156" rx="12" fill="#f8f9fa" stroke="#9aa0a6" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="42" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="12">matmul_2d_cpu — BLOCK = 64 (one 64×64 float tile = 16 KB)</text>
 
-  <!-- × and = symbols -->
-  <text class="op" x="310" y="218" text-anchor="middle">@</text>
+  <!-- Input tiles -->
+  <rect x="44" y="56" width="136" height="46" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="112" y="76" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">Tile of A</text>
+  <text x="112" y="92" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(BLOCK, BLOCK)</text>
 
-  <!-- Matrix C -->
-  <rect class="mat" x="350" y="160" width="180" height="100" rx="4"/>
-  <rect class="tile-c" x="410" y="182" width="54" height="54" rx="2"/>
-  <text class="label" x="437" y="213" text-anchor="middle">C tile</text>
-  <text class="label" x="440" y="280" text-anchor="middle">C (M × N)</text>
-  <text class="small" x="546" y="205">partial sum updated</text>
-  <text class="small" x="546" y="222">via #pragma omp simd</text>
+  <rect x="44" y="116" width="136" height="46" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="112" y="136" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">Tile of B</text>
+  <text x="112" y="152" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(BLOCK, BLOCK)</text>
 
-  <!-- Alignment dashed guides -->
-  <line class="arrow" x1="202" y1="209" x2="410" y2="209"/>
-  <line class="arrow" x1="437" y1="114" x2="437" y2="182"/>
+  <!-- Arrows into Hoist & reuse -->
+  <line x1="180" y1="79" x2="196" y2="79" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="196" y1="79" x2="196" y2="98" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="196" y1="98" x2="207" y2="98" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="206,94 214,98 206,102" fill="#5f6368"/>
+  <line x1="180" y1="139" x2="196" y2="139" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="196" y1="139" x2="196" y2="120" stroke="#5f6368" stroke-width="1.3"/>
+  <line x1="196" y1="120" x2="207" y2="120" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="206,116 214,120 206,124" fill="#5f6368"/>
+
+  <!-- Hoist a_ik -->
+  <rect x="214" y="79" width="166" height="60" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="297" y="105" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">Outer ii, kk loops</text>
+  <text x="297" y="123" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">a_ik hoisted in register</text>
+
+  <line x1="380" y1="109" x2="405" y2="109" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="404,105 412,109 404,113" fill="#0f766e"/>
+
+  <!-- Inner SIMD loop -->
+  <rect x="412" y="79" width="176" height="60" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="500" y="105" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">Inner jj loop (SIMD)</text>
+  <text x="500" y="123" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">reuses B row in L1</text>
+
+  <line x1="588" y1="109" x2="613" y2="109" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="612,105 620,109 612,113" fill="#0f766e"/>
+
+  <!-- Output tile -->
+  <rect x="620" y="79" width="136" height="60" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="688" y="105" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13" font-weight="500">Tile of C</text>
+  <text x="688" y="123" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">(BLOCK, BLOCK) +=</text>
+
+  <!-- Legend (only styles used) -->
+  <rect x="24" y="192" width="16" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="46" y="202" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Tensor tile / data</text>
+
+  <rect x="172" y="192" width="16" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="194" y="202" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Compute stage</text>
 </svg>

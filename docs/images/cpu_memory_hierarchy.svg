@@ -1,65 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 260" width="720" height="260" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 232" width="780" height="232" role="img" aria-labelledby="title desc">
   <title id="title">CPU Memory Hierarchy</title>
-  <desc id="desc">Approximate size and latency across L1, L2, L3 caches and DRAM.</desc>
-  <style>
-    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
-    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
-    .name { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 700; }
-    .meta { fill: #57606a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-    .bar-l1 { fill: #1a7f37; }
-    .bar-l2 { fill: #0969da; }
-    .bar-l3 { fill: #9a6700; }
-    .bar-dram { fill: #cf222e; }
-    .track { fill: #eaeef2; }
-    .note { fill: #57606a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12px; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; stroke: #30363d; }
-      .heading { fill: #e6edf3; }
-      .name { fill: #e6edf3; }
-      .meta { fill: #8b949e; }
-      .bar-l1 { fill: #3fb950; }
-      .bar-l2 { fill: #58a6ff; }
-      .bar-l3 { fill: #d29922; }
-      .bar-dram { fill: #f85149; }
-      .track { fill: #21262d; }
-      .note { fill: #8b949e; }
-    }
-  </style>
-  <rect class="bg" x="1" y="1" width="718" height="258" rx="10"/>
-  <text class="heading" x="360" y="34" text-anchor="middle">Typical CPU Memory Hierarchy (Latency &amp; Capacity)</text>
+  <desc id="desc">Approximate capacity and latency across L1, L2, L3 caches and DRAM.</desc>
 
-  <!-- Column headers -->
-  <text class="note" x="44" y="64">Level</text>
-  <text class="note" x="136" y="64">Typical Size</text>
-  <text class="note" x="270" y="64">Relative Latency (cycles)</text>
+  <!-- White background so diagram reads cleanly in dark mode -->
+  <rect x="0" y="0" width="780" height="232" fill="#ffffff"/>
 
-  <!-- L1 -->
-  <text class="name" x="44" y="96">L1 cache</text>
-  <text class="meta" x="136" y="96">32 KB</text>
-  <rect class="track" x="270" y="81" width="320" height="20" rx="5"/>
-  <rect class="bar-l1" x="270" y="81" width="16" height="20" rx="5"/>
-  <text class="meta" x="604" y="96">~4 cycles</text>
+  <!-- Group container -->
+  <rect x="24" y="20" width="732" height="168" rx="12" fill="#f8f9fa" stroke="#9aa0a6" stroke-width="1" stroke-dasharray="5,4"/>
+  <text x="44" y="42" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="12">Typical CPU memory hierarchy — one 64×64 tile = 16 KB; all three = 48 KB (spills to L2)</text>
 
-  <!-- L2 -->
-  <text class="name" x="44" y="134">L2 cache</text>
-  <text class="meta" x="136" y="134">256 KB</text>
-  <rect class="track" x="270" y="119" width="320" height="20" rx="5"/>
-  <rect class="bar-l2" x="270" y="119" width="34" height="20" rx="5"/>
-  <text class="meta" x="604" y="134">~12 cycles</text>
+  <!-- Boxes -->
+  <rect x="44" y="58" width="154" height="58" rx="10" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="121" y="82" text-anchor="middle" fill="#0b534c" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">L1d cache</text>
+  <text x="121" y="100" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">32 KB typical · ~4 cycles</text>
 
-  <!-- L3 -->
-  <text class="name" x="44" y="172">L3 cache</text>
-  <text class="meta" x="136" y="172">8–32 MB</text>
-  <rect class="track" x="270" y="157" width="320" height="20" rx="5"/>
-  <rect class="bar-l3" x="270" y="157" width="84" height="20" rx="5"/>
-  <text class="meta" x="604" y="172">~40 cycles</text>
+  <line x1="198" y1="87" x2="215" y2="87" stroke="#0f766e" stroke-width="1.3"/>
+  <polygon points="214,83 222,87 214,91" fill="#0f766e"/>
 
-  <!-- DRAM -->
-  <text class="name" x="44" y="210">DRAM</text>
-  <text class="meta" x="136" y="210">GBs</text>
-  <rect class="track" x="270" y="195" width="320" height="20" rx="5"/>
-  <rect class="bar-dram" x="270" y="195" width="320" height="20" rx="5"/>
-  <text class="meta" x="604" y="210">~200 cycles</text>
+  <rect x="222" y="58" width="154" height="58" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="299" y="82" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">L2 cache</text>
+  <text x="299" y="100" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">256 KB–1 MB typical · ~12 cyc</text>
 
-  <text class="note" x="360" y="240" text-anchor="middle">Blocking with BLOCK = 64 keeps a 64×64 float tile (16 KB) resident in L1 cache.</text>
+  <line x1="376" y1="87" x2="393" y2="87" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="392,83 400,87 392,91" fill="#5f6368"/>
+
+  <rect x="400" y="58" width="154" height="58" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="477" y="82" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">L3 cache</text>
+  <text x="477" y="100" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">8–32 MB typical · ~40 cyc</text>
+
+  <line x1="554" y1="87" x2="571" y2="87" stroke="#5f6368" stroke-width="1.3"/>
+  <polygon points="570,83 578,87 570,91" fill="#5f6368"/>
+
+  <rect x="578" y="58" width="158" height="58" rx="10" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="657" y="82" text-anchor="middle" fill="#202124" font-family="Ubuntu, Arial, sans-serif" font-size="13.5" font-weight="500">DRAM</text>
+  <text x="657" y="100" text-anchor="middle" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">GBs · ~200 cycles</text>
+
+  <!-- Relative latency bar -->
+  <text x="44" y="144" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11">Relative latency:</text>
+  <rect x="44" y="152" width="14" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="64" y="162" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">L1</text>
+
+  <rect x="110" y="152" width="32" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="148" y="162" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">L2</text>
+
+  <rect x="196" y="152" width="84" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="286" y="162" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">L3</text>
+
+  <rect x="334" y="152" width="360" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="700" y="162" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="10.5">DRAM</text>
+
+  <!-- Legend (only styles used) -->
+  <rect x="24" y="204" width="16" height="12" rx="3" fill="#e6f6f4" stroke="#0f766e" stroke-width="1.2"/>
+  <text x="46" y="214" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Single-tile target (L1d; 3 tiles spill to L2)</text>
+
+  <rect x="226" y="204" width="16" height="12" rx="3" fill="#f1f3f4" stroke="#80868b" stroke-width="1.2"/>
+  <text x="248" y="214" fill="#5f6368" font-family="Ubuntu, Arial, sans-serif" font-size="11.5">Higher-latency memory levels</text>
 </svg>

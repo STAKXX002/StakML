@@ -56,7 +56,7 @@ for (size_t i = 0; i < M; i += BLOCK) {
 
 Key details:
 
-- **`BLOCK = 64`**: $64 \times 64$ floats = 16 KB — fits comfortably in L1 cache.
+- **`BLOCK = 64`**: one $64 \times 64$ float tile is 16 KB (fits in a typical 32 KB L1d cache); all three tiles (`A`, `B`, `C`) total 48 KB and spill into L2 (256 KB–1 MB typical; this machine's Ryzen 7 8840HS has 32 KiB L1d and 1 MiB L2 per core, 16 MiB shared L3).
 - **`a_ik` hoisted**: kept in a register across the inner `jj` loop — zero memory reads for `A` in the inner loop.
 - **`#pragma omp simd`**: enables SIMD vectorization (e.g. AVX2) along the contiguous `jj` loop.
 - **`collapse(2)` + `if(parallel)`**: OpenMP parallelizes both `i` and `j` tile loops together for 2-D and small-batch 3-D calls, and skips the inner team when an outer batch loop is already parallelized.
@@ -120,7 +120,7 @@ Each batch index $b$ is a completely independent 2-D matrix multiply with no cro
 
 ## GPU backends
 
-On GPU, the same tiling principle applies with different memory latency/bandwidth numbers:
+On a typical discrete NVIDIA GPU, the same tiling principle applies with different memory latency/bandwidth numbers:
 
 ![Typical GPU memory hierarchy comparing registers, shared memory, and global memory](images/gpu_memory_hierarchy.svg)
 
@@ -145,6 +145,6 @@ Each global memory byte is loaded once per tile and reused `TILE` times (16× fe
 
 Current backend status in this repo:
 
-- **Phase 1 (shipped, wired into `tensor.hpp`):** `include/stakml/cuda/matmul.cuh` wraps cuBLAS SGEMM for the three 2-D matmul variants when built with `-DSTAKML_CUDA=ON`.
+- **Phase 1 (shipped, wired into `tensor.hpp`):** `include/stakml/cuda/matmul.cuh` wraps cuBLAS SGEMM for the three 2-D matmul variants — used as the default 2-D path only when built with `-DSTAKML_CUDA=ON` (otherwise `tensor.hpp` uses the OpenMP CPU path).
 - **Phase 2 (shipped as `stakml_cuda_kernels`):** `src/backend/cuda/matmul_naive.cu` and `src/backend/cuda/matmul_tiled.cu` are built when `-DSTAKML_CUDA=ON`, though `tensor.hpp` still routes 2-D GPU matmuls through cuBLAS.
 - **Vulkan (opt-in, `-DSTAKML_VULKAN=ON`):** `tensor.hpp` also dispatches 2-D `matmul` to `VulkanMatmul`.
