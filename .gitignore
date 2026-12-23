@@ -37,3 +37,4 @@ data/
 *.bin
 *.onnx
 artifacts/
+build-release/
