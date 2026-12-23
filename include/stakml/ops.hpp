@@ -235,6 +235,34 @@ inline Tensor softmax(std::shared_ptr<Tensor> x) {
     Tensor result = x->softmax();
     result.op_name_ = "softmax";
     result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+    auto out_data = result.data_;       // reuse forward output y = softmax(x)
+
+    result.backward_fn_ = [x, grad_out, out_data]() {
+        // per row: dot = sum_k(d_out_k * y_k), d_x_j += y_j * (d_out_j - dot)
+        // grad_out holds dL/d_result, we push dL/dx into x->grad()
+        size_t rows = x->shape_[0];
+        size_t cols = x->shape_[1];
+        const float* yp  = out_data->data();
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < rows; ++i) {
+            const float* row_y  = yp  + i * cols;
+            const float* row_go = gop + i * cols;
+            float*       row_gx = gxp + i * cols;
+
+            float dot = 0.0f;
+            for (size_t j = 0; j < cols; ++j)
+                dot += row_go[j] * row_y[j];
+
+            for (size_t j = 0; j < cols; ++j)
+                row_gx[j] += row_y[j] * (row_go[j] - dot);
+        }
+    };
+
     return result;
 }
 

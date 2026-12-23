@@ -379,6 +379,33 @@ void test_tanh_act_backward_gradcheck() {
     grad_check(x, loss_fn);
 }
 
+// ── softmax backward: grad check ──────────────────────────────────────────────
+void test_softmax_backward_gradcheck() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 3},
+        std::vector<float>{0.5f, -0.3f, 1.2f,
+                           -1.0f, 0.8f, 0.2f});
+    float w[6] = {1.0f, 2.0f, 0.0f,
+                  -0.7f, 1.3f, 0.4f};
+
+    // loss = sum(w * softmax(x)) — non-uniform weights avoid trivial zero grad
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::softmax(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 6; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    // run backward once to get analytic grads
+    Tensor y = ops::softmax(x);
+    for (size_t i = 0; i < 6; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
     std::cout << "══════════════════════════════════════════\n";
@@ -403,6 +430,9 @@ int main() {
 
     std::cout << "\n── tanh_act ──────────────────────────────\n";
     RUN_TEST(test_tanh_act_backward_gradcheck);
+
+    std::cout << "\n── softmax ───────────────────────────────\n";
+    RUN_TEST(test_softmax_backward_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
