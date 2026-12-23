@@ -408,6 +408,184 @@ void test_layer_norm_backward_gradcheck_3d() {
     grad_check(ln.beta, loss_fn);
 }
 
+// ── attention primitives: transpose_last2, reshape, 3-D softmax, causal_mask, heads
+void test_transpose_last2_gradcheck() {
+    auto x = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    std::vector<float> w(24);
+    for (size_t i = 0; i < 24; ++i)
+        w[i] = 0.1f * static_cast<float>((static_cast<int>(i) % 7) - 3) + 0.25f;
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::transpose_last2(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 24; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ops::transpose_last2(x);
+    ASSERT(y.shape_ == (std::vector<size_t>{2, 4, 3}));
+    ASSERT(y.is_contiguous());
+    for (size_t b = 0; b < 2; ++b)
+        for (size_t i = 0; i < 3; ++i)
+            for (size_t j = 0; j < 4; ++j)
+                ASSERT_NEAR(y.at({b, j, i}), x->at({b, i, j}), 1e-6f);
+
+    for (size_t i = 0; i < 24; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
+void test_reshape_gradcheck() {
+    auto x = std::make_shared<Tensor>(Tensor::randn({2, 3, 2}, 0.0f, 0.5f));
+    std::vector<float> w = {0.4f, -1.1f, 0.7f, 0.2f, -0.5f, 1.3f,
+                            -0.8f, 0.6f, 1.2f, -0.3f, 0.9f, -1.0f};
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::reshape(x, {6, 2});
+        float sum = 0.0f;
+        for (size_t i = 0; i < 12; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ops::reshape(x, {6, 2});
+    ASSERT(y.shape_ == (std::vector<size_t>{6, 2}));
+    for (size_t i = 0; i < 12; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
+void test_softmax_3d_gradcheck() {
+    auto x = std::make_shared<Tensor>(Tensor::randn({2, 3, 3}, 0.0f, 0.7f));
+    std::vector<float> w = {
+        1.0f, -0.5f, 0.3f,
+        0.2f,  1.4f, -0.8f,
+       -0.6f,  0.9f,  0.5f,
+        0.7f, -1.2f,  0.4f,
+       -0.3f,  0.6f,  1.1f,
+        1.3f, -0.4f, -0.9f
+    };
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::softmax(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 18; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ops::softmax(x);
+    ASSERT(y.shape_ == (std::vector<size_t>{2, 3, 3}));
+    for (size_t i = 0; i < 18; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
+void test_causal_mask_gradcheck() {
+    auto x = std::make_shared<Tensor>(Tensor::randn({2, 3, 3}, 0.0f, 0.5f));
+    std::vector<float> w = {
+        0.4f, -1.1f, 0.7f,
+        0.9f,  0.3f, -0.6f,
+       -0.8f,  1.2f,  0.5f,
+       -0.5f,  0.8f, -1.3f,
+        1.1f, -0.4f,  0.2f,
+        0.6f,  0.9f, -0.7f
+    };
+
+    // Apply softmax after causal_mask so upper-triangle outputs are 0
+    auto loss_fn = [&]() -> float {
+        auto m = std::make_shared<Tensor>(ops::causal_mask(x));
+        Tensor y = ops::softmax(m);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 18; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    auto m = std::make_shared<Tensor>(ops::causal_mask(x));
+    Tensor y = ops::softmax(m);
+    for (size_t b = 0; b < 2; ++b) {
+        for (size_t i = 0; i < 3; ++i) {
+            float row_sum = 0.0f;
+            for (size_t j = 0; j < 3; ++j) {
+                row_sum += y.at({b, i, j});
+                if (j > i) ASSERT_NEAR(y.at({b, i, j}), 0.0f, 1e-6f);
+            }
+            ASSERT_NEAR(row_sum, 1.0f, 1e-5f);
+        }
+    }
+
+    for (size_t i = 0; i < 18; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
+void test_split_merge_heads_perm_and_gradcheck() {
+    // {B=2, T=3, D=4} with H=2, d_head=2
+    auto x = std::make_shared<Tensor>(std::vector<size_t>{2, 3, 4});
+    for (size_t i = 0; i < 24; ++i)
+        x->raw_ptr()[i] = static_cast<float>(i) * 0.1f - 1.0f;
+
+    auto split = std::make_shared<Tensor>(ops::split_heads(x, 2));
+    ASSERT(split->shape_ == (std::vector<size_t>{4, 3, 2}));
+    // Explicit permutation check: (b, t, h, d) == (b*H+h, t, d)
+    for (size_t b = 0; b < 2; ++b)
+        for (size_t t = 0; t < 3; ++t)
+            for (size_t h = 0; h < 2; ++h)
+                for (size_t d = 0; d < 2; ++d)
+                    ASSERT_NEAR(split->at({b * 2 + h, t, d}),
+                                x->at({b, t, h * 2 + d}), 1e-6f);
+
+    // Confirm this is a true permutation, not a flat reshape:
+    // (b=0, t=0, h=1, d=0) is x[0,0,2], which must sit at split[1,0,0] (index 6), not index 2.
+    ASSERT_NEAR(split->at({1, 0, 0}), x->at({0, 0, 2}), 1e-6f);
+    ASSERT(std::abs(split->at({0, 1, 0}) - x->at({0, 0, 2})) > 1e-4f);
+
+    // Round-trip merge_heads recovers x identically
+    Tensor merged = ops::merge_heads(split, 2, 2);
+    ASSERT(merged.shape_ == (std::vector<size_t>{2, 3, 4}));
+    for (size_t i = 0; i < 24; ++i)
+        ASSERT_NEAR(merged.raw_ptr()[i], x->raw_ptr()[i], 1e-6f);
+
+    // Weighted gradchecks on split_heads and merge_heads
+    std::vector<float> w(24);
+    for (size_t i = 0; i < 24; ++i)
+        w[i] = 0.2f * static_cast<float>((static_cast<int>(i) * 3 % 9) - 4) + 0.15f;
+
+    auto loss_split = [&]() -> float {
+        Tensor y = ops::split_heads(x, 2);
+        float s = 0.0f;
+        for (size_t i = 0; i < 24; ++i) s += y.raw_ptr()[i] * w[i];
+        return s;
+    };
+    x->zero_grad();
+    Tensor ys = ops::split_heads(x, 2);
+    for (size_t i = 0; i < 24; ++i) ys.grad().raw_ptr()[i] = w[i];
+    ys.backward();
+    grad_check(x, loss_split);
+
+    auto loss_merge = [&]() -> float {
+        Tensor y = ops::merge_heads(split, 2, 2);
+        float s = 0.0f;
+        for (size_t i = 0; i < 24; ++i) s += y.raw_ptr()[i] * w[i];
+        return s;
+    };
+    split->zero_grad();
+    Tensor ym = ops::merge_heads(split, 2, 2);
+    for (size_t i = 0; i < 24; ++i) ym.grad().raw_ptr()[i] = w[i];
+    ym.backward();
+    grad_check(split, loss_merge);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -810,6 +988,13 @@ int main() {
     RUN_TEST(test_layer_norm_forward_and_errors);
     RUN_TEST(test_layer_norm_backward_gradcheck_2d);
     RUN_TEST(test_layer_norm_backward_gradcheck_3d);
+
+    std::cout << "\n── attention primitives ──────────────────\n";
+    RUN_TEST(test_transpose_last2_gradcheck);
+    RUN_TEST(test_reshape_gradcheck);
+    RUN_TEST(test_softmax_3d_gradcheck);
+    RUN_TEST(test_causal_mask_gradcheck);
+    RUN_TEST(test_split_merge_heads_perm_and_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);

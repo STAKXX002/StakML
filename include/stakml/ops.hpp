@@ -281,6 +281,7 @@ inline Tensor tanh_act(std::shared_ptr<Tensor> x) {
 }
 
 // ── softmax ──────────────────────────────────────────────────────────────────
+// Softmax along last dimension (2-D {R, C} or 3-D {B, T, C}).
 inline Tensor softmax(std::shared_ptr<Tensor> x) {
     Tensor result = x->softmax();
     result.op_name_ = "softmax";
@@ -293,8 +294,8 @@ inline Tensor softmax(std::shared_ptr<Tensor> x) {
     result.backward_fn_ = [x, grad_out, out_data]() {
         // per row: dot = sum_k(d_out_k * y_k), d_x_j += y_j * (d_out_j - dot)
         // grad_out holds dL/d_result, we push dL/dx into x->grad()
-        size_t rows = x->shape_[0];
-        size_t cols = x->shape_[1];
+        size_t cols = x->shape_.back();
+        size_t rows = x->num_elements() / cols;
         const float* yp  = out_data->data();
         const float* gop = grad_out->raw_ptr();
         float*       gxp = x->grad().raw_ptr();   // accumulate
@@ -531,6 +532,243 @@ inline Tensor embedding(std::shared_ptr<Tensor> weight,
             float*       gw_row = gwp + static_cast<size_t>(ids[p]) * D;
             for (size_t d = 0; d < D; ++d)
                 gw_row[d] += go_row[d];
+        }
+    };
+
+    return result;
+}
+
+// ── reshape ──────────────────────────────────────────────────────────────────
+// Zero-copy view change on contiguous tensors; backward accumulates flat.
+inline Tensor reshape(std::shared_ptr<Tensor> x,
+                      const std::vector<size_t>& new_shape) {
+    Tensor result = x->reshape(new_shape);
+    result.op_name_ = "reshape";
+    result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, grad_out]() {
+        size_t n = x->num_elements();
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i)
+            gxp[i] += gop[i];
+    };
+
+    return result;
+}
+
+// ── transpose_last2 ──────────────────────────────────────────────────────────
+// Swaps the last two dims of a contiguous 3-D tensor: {B, M, N} → {B, N, M}.
+// Returns a contiguous copy so batched 3-D matmul accepts it directly.
+inline Tensor transpose_last2(std::shared_ptr<Tensor> x) {
+    if (x->ndim() != 3)
+        throw std::runtime_error("transpose_last2: input must be 3-D");
+    if (!x->is_contiguous())
+        throw std::runtime_error("transpose_last2: input must be contiguous");
+
+    size_t B = x->shape_[0];
+    size_t M = x->shape_[1];
+    size_t N = x->shape_[2];
+
+    Tensor result({B, N, M});
+    const float* xp = x->raw_ptr();
+    float*       rp = result.raw_ptr();
+    size_t stride = M * N;
+
+    #pragma omp parallel for schedule(static)
+    for (size_t b = 0; b < B; ++b) {
+        const float* src = xp + b * stride;
+        float*       dst = rp + b * stride;
+        for (size_t i = 0; i < M; ++i)
+            for (size_t j = 0; j < N; ++j)
+                dst[j * M + i] = src[i * N + j];
+    }
+
+    result.op_name_ = "transpose_last2";
+    result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, grad_out, B, M, N]() {
+        // d_x[b, i, j] += d_out[b, j, i]
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        size_t stride = M * N;
+        #pragma omp parallel for schedule(static)
+        for (size_t b = 0; b < B; ++b) {
+            const float* go_s = gop + b * stride;
+            float*       gx_s = gxp + b * stride;
+            for (size_t i = 0; i < M; ++i)
+                for (size_t j = 0; j < N; ++j)
+                    gx_s[i * N + j] += go_s[j * M + i];
+        }
+    };
+
+    return result;
+}
+
+// ── causal_mask ──────────────────────────────────────────────────────────────
+// Masks strictly upper-triangular entries (j > i) of {B, T, T} attention scores
+// with -1e9f. Backward passes gradient through for j <= i and zeros j > i.
+inline Tensor causal_mask(std::shared_ptr<Tensor> scores) {
+    if (scores->ndim() != 3)
+        throw std::runtime_error("causal_mask: input must be 3-D {B, T, T}");
+    if (!scores->is_contiguous())
+        throw std::runtime_error("causal_mask: input must be contiguous");
+    size_t B = scores->shape_[0];
+    size_t T = scores->shape_[1];
+    if (scores->shape_[2] != T)
+        throw std::runtime_error("causal_mask: last two dims must be equal (T, T)");
+
+    constexpr float kMaskVal = -1e9f;
+    Tensor result({B, T, T});
+    const float* sp = scores->raw_ptr();
+    float*       rp = result.raw_ptr();
+    size_t stride = T * T;
+
+    #pragma omp parallel for schedule(static)
+    for (size_t b = 0; b < B; ++b) {
+        const float* s_row = sp + b * stride;
+        float*       r_row = rp + b * stride;
+        for (size_t i = 0; i < T; ++i)
+            for (size_t j = 0; j < T; ++j)
+                r_row[i * T + j] = (j <= i) ? s_row[i * T + j] : kMaskVal;
+    }
+
+    result.op_name_ = "causal_mask";
+    result.inputs_  = {scores};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [scores, grad_out, B, T]() {
+        // d_scores[b, i, j] += (j <= i) ? d_out[b, i, j] : 0
+        const float* gop = grad_out->raw_ptr();
+        float*       gsp = scores->grad().raw_ptr();   // accumulate
+        size_t stride = T * T;
+        #pragma omp parallel for schedule(static)
+        for (size_t b = 0; b < B; ++b) {
+            const float* go_s = gop + b * stride;
+            float*       gs_s = gsp + b * stride;
+            for (size_t i = 0; i < T; ++i)
+                for (size_t j = 0; j <= i; ++j)
+                    gs_s[i * T + j] += go_s[i * T + j];
+        }
+    };
+
+    return result;
+}
+
+// ── split_heads ──────────────────────────────────────────────────────────────
+// Permutes {B, T, H*d} (viewed as {B, T, H, d}) → {B*H, T, d} (as {B, H, T, d}).
+inline Tensor split_heads(std::shared_ptr<Tensor> x, size_t n_heads) {
+    if (x->ndim() != 3)
+        throw std::runtime_error("split_heads: input must be 3-D {B, T, D}");
+    if (!x->is_contiguous())
+        throw std::runtime_error("split_heads: input must be contiguous");
+    size_t B = x->shape_[0];
+    size_t T = x->shape_[1];
+    size_t D = x->shape_[2];
+    if (n_heads == 0 || D % n_heads != 0)
+        throw std::runtime_error("split_heads: D must be divisible by n_heads");
+    size_t d_head = D / n_heads;
+
+    Tensor result({B * n_heads, T, d_head});
+    const float* xp = x->raw_ptr();
+    float*       rp = result.raw_ptr();
+
+    #pragma omp parallel for schedule(static) collapse(2)
+    for (size_t b = 0; b < B; ++b) {
+        for (size_t h = 0; h < n_heads; ++h) {
+            for (size_t t = 0; t < T; ++t) {
+                const float* src = xp + ((b * T + t) * n_heads + h) * d_head;
+                float*       dst = rp + ((b * n_heads + h) * T + t) * d_head;
+                for (size_t d = 0; d < d_head; ++d)
+                    dst[d] = src[d];
+            }
+        }
+    }
+
+    result.op_name_ = "split_heads";
+    result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, grad_out, B, T, n_heads, d_head]() {
+        // inverse permutation: (b, h, t, d) → (b, t, h, d)
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static) collapse(2)
+        for (size_t b = 0; b < B; ++b) {
+            for (size_t t = 0; t < T; ++t) {
+                for (size_t h = 0; h < n_heads; ++h) {
+                    const float* go_s = gop + ((b * n_heads + h) * T + t) * d_head;
+                    float*       gx_s = gxp + ((b * T + t) * n_heads + h) * d_head;
+                    for (size_t d = 0; d < d_head; ++d)
+                        gx_s[d] += go_s[d];
+                }
+            }
+        }
+    };
+
+    return result;
+}
+
+// ── merge_heads ──────────────────────────────────────────────────────────────
+// Permutes {B*H, T, d} (viewed as {B, H, T, d}) → {B, T, H*d} (as {B, T, H, d}).
+inline Tensor merge_heads(std::shared_ptr<Tensor> x, size_t B, size_t n_heads) {
+    if (x->ndim() != 3)
+        throw std::runtime_error("merge_heads: input must be 3-D {B*H, T, d}");
+    if (!x->is_contiguous())
+        throw std::runtime_error("merge_heads: input must be contiguous");
+    if (B == 0 || n_heads == 0 || x->shape_[0] != B * n_heads)
+        throw std::runtime_error("merge_heads: dim 0 must equal B * n_heads");
+
+    size_t T      = x->shape_[1];
+    size_t d_head = x->shape_[2];
+
+    Tensor result({B, T, n_heads * d_head});
+    const float* xp = x->raw_ptr();
+    float*       rp = result.raw_ptr();
+
+    #pragma omp parallel for schedule(static) collapse(2)
+    for (size_t b = 0; b < B; ++b) {
+        for (size_t t = 0; t < T; ++t) {
+            for (size_t h = 0; h < n_heads; ++h) {
+                const float* src = xp + ((b * n_heads + h) * T + t) * d_head;
+                float*       dst = rp + ((b * T + t) * n_heads + h) * d_head;
+                for (size_t d = 0; d < d_head; ++d)
+                    dst[d] = src[d];
+            }
+        }
+    }
+
+    result.op_name_ = "merge_heads";
+    result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, grad_out, B, T, n_heads, d_head]() {
+        // inverse permutation: (b, t, h, d) → (b, h, t, d)
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static) collapse(2)
+        for (size_t b = 0; b < B; ++b) {
+            for (size_t h = 0; h < n_heads; ++h) {
+                for (size_t t = 0; t < T; ++t) {
+                    const float* go_s = gop + ((b * T + t) * n_heads + h) * d_head;
+                    float*       gx_s = gxp + ((b * n_heads + h) * T + t) * d_head;
+                    for (size_t d = 0; d < d_head; ++d)
+                        gx_s[d] += go_s[d];
+                }
+            }
         }
     };
 

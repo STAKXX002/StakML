@@ -569,16 +569,20 @@ public:
         return result;
     }
 
-    // Softmax along last dimension
+    // Softmax along last dimension (2-D {R,C} or 3-D {B,T,C})
     Tensor softmax() const {
-        if (ndim() != 2)
-            throw std::runtime_error("softmax: only 2-D supported for now");
+        if (ndim() != 2 && ndim() != 3)
+            throw std::runtime_error("softmax: only 2-D and 3-D supported");
+        if (!is_contiguous())
+            throw std::runtime_error("softmax: input must be contiguous");
         Tensor result(shape_);
-        size_t rows = shape_[0], cols = shape_[1];
+        size_t cols = shape_.back();
+        size_t rows = num_elements() / cols;
 
         const float* src = raw_ptr();
         float*       dst = result.raw_ptr();
 
+        #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < rows; ++i) {
             const float* row_src = src + i*cols;
             float*       row_dst = dst + i*cols;
