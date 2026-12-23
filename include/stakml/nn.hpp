@@ -213,6 +213,169 @@ struct MultiHeadAttention : public Module {
     }
 };
 
+// ── TransformerBlock (pre-LayerNorm) ─────────────────────────────────────────
+//   h1  = x + attn(ln1(x))
+//   out = h1 + fc2(gelu(fc1(ln2(h1))))
+//
+struct TransformerBlock : public Module {
+    size_t d_model;
+    size_t n_heads;
+    size_t d_ff;
+    bool   causal;
+
+    std::shared_ptr<LayerNorm>          ln1;
+    std::shared_ptr<MultiHeadAttention> attn;
+    std::shared_ptr<LayerNorm>          ln2;
+    std::shared_ptr<Linear>             fc1;
+    std::shared_ptr<Linear>             fc2;
+
+    TransformerBlock(size_t d_model, size_t n_heads, size_t d_ff, bool causal = true)
+        : d_model(d_model), n_heads(n_heads), d_ff(d_ff), causal(causal)
+    {
+        ln1  = std::make_shared<LayerNorm>(d_model);
+        attn = std::make_shared<MultiHeadAttention>(d_model, n_heads, causal);
+        ln2  = std::make_shared<LayerNorm>(d_model);
+        fc1  = std::make_shared<Linear>(d_model, d_ff);
+        fc2  = std::make_shared<Linear>(d_ff, d_model);
+    }
+
+    Tensor forward(std::shared_ptr<Tensor> x) override {
+        if (x->ndim() != 3)
+            throw std::runtime_error("TransformerBlock::forward: input must be 3-D {B, T, d_model}");
+        if (!x->is_contiguous())
+            throw std::runtime_error("TransformerBlock::forward: input must be contiguous");
+        if (x->shape_[2] != d_model)
+            throw std::runtime_error("TransformerBlock::forward: last dim must equal d_model");
+
+        size_t B = x->shape_[0];
+        size_t T = x->shape_[1];
+
+        // Sub-layer 1: pre-LN + self-attention + residual
+        auto n1 = std::make_shared<Tensor>(ln1->forward(x));
+        auto a  = std::make_shared<Tensor>(attn->forward(n1));
+        auto h1 = std::make_shared<Tensor>(ops::add(x, a));
+
+        // Sub-layer 2: pre-LN + MLP(GELU) + residual
+        auto n2   = std::make_shared<Tensor>(ln2->forward(h1));
+        auto n2_2 = std::make_shared<Tensor>(ops::reshape(n2, {B * T, d_model}));
+        auto f1   = std::make_shared<Tensor>(fc1->forward(n2_2));
+        auto g    = std::make_shared<Tensor>(ops::gelu(f1));
+        auto f2   = std::make_shared<Tensor>(fc2->forward(g));
+        auto mlp  = std::make_shared<Tensor>(ops::reshape(f2, {B, T, d_model}));
+
+        return ops::add(h1, mlp);
+    }
+
+    std::vector<std::shared_ptr<Tensor>> parameters() const override {
+        std::vector<std::shared_ptr<Tensor>> params;
+        for (auto& p : ln1->parameters())  params.push_back(p);
+        for (auto& p : attn->parameters()) params.push_back(p);
+        for (auto& p : ln2->parameters())  params.push_back(p);
+        for (auto& p : fc1->parameters())  params.push_back(p);
+        for (auto& p : fc2->parameters())  params.push_back(p);
+        return params;
+    }
+
+    void print_info() const {
+        std::cout << "TransformerBlock(d_model=" << d_model
+                  << ", n_heads=" << n_heads
+                  << ", d_ff=" << d_ff
+                  << ", causal=" << (causal ? "true" : "false") << ")\n";
+    }
+};
+
+// ── GPT ──────────────────────────────────────────────────────────────────────
+// Decoder-only causal Transformer:
+//   tok_emb + pos_emb → N × TransformerBlock(causal=true) → ln_f → lm_head
+//
+struct GPTConfig {
+    size_t vocab_size = 65;
+    size_t block_size = 64;
+    size_t d_model    = 128;
+    size_t n_heads    = 4;
+    size_t n_layers   = 4;
+    size_t d_ff       = 512;
+    float  emb_std    = 0.02f;
+};
+
+struct GPT {
+    GPTConfig config;
+
+    std::shared_ptr<Embedding> tok_emb;
+    std::shared_ptr<Embedding> pos_emb;
+    std::vector<std::shared_ptr<TransformerBlock>> blocks;
+    std::shared_ptr<LayerNorm> ln_f;
+    std::shared_ptr<Linear>    lm_head;
+
+    explicit GPT(const GPTConfig& cfg) : config(cfg) {
+        if (cfg.vocab_size == 0 || cfg.block_size == 0 || cfg.d_model == 0)
+            throw std::runtime_error("GPT: vocab_size, block_size, and d_model must be > 0");
+        if (cfg.n_heads == 0 || cfg.d_model % cfg.n_heads != 0)
+            throw std::runtime_error("GPT: d_model must be divisible by n_heads");
+
+        tok_emb = std::make_shared<Embedding>(cfg.vocab_size, cfg.d_model, cfg.emb_std);
+        pos_emb = std::make_shared<Embedding>(cfg.block_size, cfg.d_model, cfg.emb_std);
+        for (size_t i = 0; i < cfg.n_layers; ++i)
+            blocks.push_back(std::make_shared<TransformerBlock>(
+                cfg.d_model, cfg.n_heads, cfg.d_ff, /*causal=*/true));
+        ln_f    = std::make_shared<LayerNorm>(cfg.d_model);
+        lm_head = std::make_shared<Linear>(cfg.d_model, cfg.vocab_size);
+    }
+
+    // ids: flat {B, T} integer token ids in [0, vocab_size), with T <= block_size.
+    // Returns logits of shape {B, T, vocab_size}.
+    Tensor forward(const std::vector<int>& ids, size_t B, size_t T) const {
+        if (T == 0 || T > config.block_size)
+            throw std::runtime_error("GPT::forward: T must be in [1, block_size]");
+        if (ids.size() != B * T)
+            throw std::runtime_error("GPT::forward: ids.size() must equal B * T");
+
+        std::vector<int> pos_ids(B * T);
+        for (size_t b = 0; b < B; ++b)
+            for (size_t t = 0; t < T; ++t)
+                pos_ids[b * T + t] = static_cast<int>(t);
+
+        auto te = std::make_shared<Tensor>(tok_emb->forward(ids, B, T));
+        auto pe = std::make_shared<Tensor>(pos_emb->forward(pos_ids, B, T));
+        auto x  = std::make_shared<Tensor>(ops::add(te, pe));
+
+        for (const auto& blk : blocks)
+            x = std::make_shared<Tensor>(blk->forward(x));
+
+        auto xn     = std::make_shared<Tensor>(ln_f->forward(x));
+        auto x2d    = std::make_shared<Tensor>(ops::reshape(xn, {B * T, config.d_model}));
+        auto logits = std::make_shared<Tensor>(lm_head->forward(x2d));
+        return ops::reshape(logits, {B, T, config.vocab_size});
+    }
+
+    std::vector<std::shared_ptr<Tensor>> parameters() const {
+        std::vector<std::shared_ptr<Tensor>> params;
+        for (auto& p : tok_emb->parameters()) params.push_back(p);
+        for (auto& p : pos_emb->parameters()) params.push_back(p);
+        for (const auto& blk : blocks)
+            for (auto& p : blk->parameters()) params.push_back(p);
+        for (auto& p : ln_f->parameters())    params.push_back(p);
+        for (auto& p : lm_head->parameters()) params.push_back(p);
+        return params;
+    }
+
+    size_t num_parameters() const {
+        size_t total = 0;
+        for (const auto& p : parameters()) total += p->num_elements();
+        return total;
+    }
+
+    void print_info() const {
+        std::cout << "GPT(vocab=" << config.vocab_size
+                  << ", block=" << config.block_size
+                  << ", d_model=" << config.d_model
+                  << ", n_heads=" << config.n_heads
+                  << ", n_layers=" << config.n_layers
+                  << ", d_ff=" << config.d_ff
+                  << ", params=" << num_parameters() << ")\n";
+    }
+};
+
 // ── Activations ──────────────────────────────────────────────────────────────
 struct ReLU : public Module {
     Tensor forward(std::shared_ptr<Tensor> x) override {

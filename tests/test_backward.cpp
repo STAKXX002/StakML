@@ -1,9 +1,12 @@
 #include "stakml/tensor.hpp"
 #include "stakml/ops.hpp"
 #include "stakml/nn.hpp"
+#include "stakml/loss.hpp"
+#include "stakml/optim.hpp"
 #include <iostream>
 #include <cmath>
 #include <string>
+#include <unordered_set>
 
 using namespace stakml;
 
@@ -743,6 +746,121 @@ void test_mha_backward_gradcheck() {
     grad_check(mha.Wo->W, loss_fn);
 }
 
+// ── TransformerBlock & GPT tests ──────────────────────────────────────────────
+void test_transformer_block_forward_and_gradcheck() {
+    nn::TransformerBlock blk(/*d_model=*/4, /*n_heads=*/2, /*d_ff=*/8, /*causal=*/true);
+    ASSERT(blk.parameters().size() == 16u);
+
+    auto x = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    std::vector<float> w(24);
+    for (size_t i = 0; i < 24; ++i)
+        w[i] = 0.2f * static_cast<float>((static_cast<int>(i) * 5 % 9) - 4) + 0.1f;
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = blk.forward(x);
+        float s = 0.0f;
+        for (size_t i = 0; i < 24; ++i) s += y.raw_ptr()[i] * w[i];
+        return s;
+    };
+
+    Tensor y = blk.forward(x);
+    ASSERT(y.shape_ == (std::vector<size_t>{2, 3, 4}));
+    for (size_t i = 0; i < 24; ++i) y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+    grad_check(blk.ln1->gamma, loss_fn);
+    grad_check(blk.attn->Wq->W, loss_fn);
+    grad_check(blk.fc1->W, loss_fn);
+    grad_check(blk.fc2->W, loss_fn);
+}
+
+void test_gpt_params_reach_optimizer() {
+    nn::GPTConfig cfg;
+    cfg.vocab_size = 12;
+    cfg.block_size = 8;
+    cfg.d_model    = 8;
+    cfg.n_heads    = 2;
+    cfg.n_layers   = 2;
+    cfg.d_ff       = 16;
+
+    nn::GPT model(cfg);
+    auto params = model.parameters();
+    ASSERT(params.size() == 2u + 16u * cfg.n_layers + 4u);
+
+    std::unordered_set<Tensor*> seen;
+    std::vector<std::vector<float>> before;
+    before.reserve(params.size());
+    for (const auto& p : params) {
+        ASSERT(p != nullptr);
+        ASSERT(p->requires_grad_);
+        ASSERT(seen.insert(p.get()).second); // unique parameter pointers
+        before.emplace_back(p->raw_ptr(), p->raw_ptr() + p->num_elements());
+    }
+
+    std::vector<int> ids     = {1, 4, 2, 1,  3, 0, 5, 2};
+    std::vector<int> targets = {4, 2, 1, 7,  0, 5, 2, 9};
+    auto logits = std::make_shared<Tensor>(model.forward(ids, 2, 4));
+    ASSERT(logits->shape_ == (std::vector<size_t>{2, 4, cfg.vocab_size}));
+    auto flat = std::make_shared<Tensor>(ops::reshape(logits, {8, cfg.vocab_size}));
+    auto lp   = std::make_shared<Tensor>(ops::log_softmax(flat));
+    float loss = ops::nll_loss(*lp, targets);
+    ASSERT(std::isfinite(loss));
+
+    lp->backward();
+    for (size_t i = 0; i < params.size(); ++i) {
+        ASSERT(params[i]->grad_ != nullptr);
+        float norm_sq = 0.0f;
+        for (size_t j = 0; j < params[i]->num_elements(); ++j) {
+            float g = params[i]->grad_->raw_ptr()[j];
+            norm_sq += g * g;
+        }
+        ASSERT(norm_sq > 0.0f);
+    }
+
+    optim::Adam opt(params, 1e-2f);
+    opt.step();
+    for (size_t i = 0; i < params.size(); ++i) {
+        bool changed = false;
+        for (size_t j = 0; j < params[i]->num_elements(); ++j) {
+            if (params[i]->raw_ptr()[j] != before[i][j]) { changed = true; break; }
+        }
+        ASSERT(changed);
+    }
+}
+
+void test_gpt_overfit_sanity() {
+    nn::GPTConfig cfg;
+    cfg.vocab_size = 16;
+    cfg.block_size = 8;
+    cfg.d_model    = 16;
+    cfg.n_heads    = 2;
+    cfg.n_layers   = 1;
+    cfg.d_ff       = 32;
+
+    nn::GPT model(cfg);
+    optim::Adam opt(model.parameters(), 2e-2f);
+
+    std::vector<int> ids     = {1, 2, 3, 4, 5, 6, 7, 8};
+    std::vector<int> targets = {2, 3, 4, 5, 6, 7, 8, 9};
+
+    float expected_init = std::log(static_cast<float>(cfg.vocab_size));
+    float init_loss = 0.0f;
+    float last_loss = 0.0f;
+    for (int step = 0; step < 60; ++step) {
+        auto logits = std::make_shared<Tensor>(model.forward(ids, 1, 8));
+        auto flat   = std::make_shared<Tensor>(ops::reshape(logits, {8, cfg.vocab_size}));
+        auto lp     = std::make_shared<Tensor>(ops::log_softmax(flat));
+        last_loss   = ops::nll_loss(*lp, targets);
+        if (step == 0) init_loss = last_loss;
+        lp->backward();
+        opt.step();
+        opt.zero_grad();
+    }
+    ASSERT(std::abs(init_loss - expected_init) < 0.8f);
+    ASSERT(last_loss < 0.2f);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -1161,6 +1279,11 @@ int main() {
     RUN_TEST(test_mha_matches_per_head_forward);
     RUN_TEST(test_mha_causal_invariance);
     RUN_TEST(test_mha_backward_gradcheck);
+
+    std::cout << "\n── TransformerBlock & GPT ────────────────\n";
+    RUN_TEST(test_transformer_block_forward_and_gradcheck);
+    RUN_TEST(test_gpt_params_reach_optimizer);
+    RUN_TEST(test_gpt_overfit_sanity);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
