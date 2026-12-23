@@ -12,12 +12,7 @@ Three nested loops, $O(M \cdot K \cdot N)$ multiply-adds. For a $1024 \times 102
 
 Modern CPUs have three levels of cache:
 
-```
-L1 cache:  32 KB,   ~4 cycles latency
-L2 cache:  256 KB,  ~12 cycles latency
-L3 cache:  8–32 MB, ~40 cycles latency
-DRAM:      ∞,       ~200 cycles latency
-```
+![Typical CPU memory hierarchy comparing L1, L2, L3 caches and DRAM](images/cpu_memory_hierarchy.svg)
 
 The naive algorithm's inner loop iterates over column `j` of `B`:
 
@@ -32,16 +27,7 @@ for (j = 0; j < N; ++j)
 
 The idea: instead of accessing one element of `B` per inner iteration, load a *tile* (a small submatrix) of `B` into cache and reuse it as many times as possible before it gets evicted.
 
-```
-                  ┌──────┐
-                  │ tile │ ← load once, use BLOCK times
-                  │  of B│
-                  └──────┘
- ┌──────┐  ┌────────────────────────────────┐
- │ tile │  │                                │
- │ of A │  │  partial result for C tile     │
- └──────┘  └────────────────────────────────┘
-```
+![Tiled matrix multiply diagram showing A tile, B tile, and partial C tile](images/matmul_tiling.svg)
 
 In `include/stakml/tensor.hpp`, the CPU implementation lives in three private static helpers (`matmul_2d_cpu`, `matmul_A_BT_2d_cpu`, `matmul_AT_B_2d_cpu`) taking `bool parallel`:
 
@@ -89,6 +75,8 @@ The backward pass needs not just $C = A B$ but also $dA = dC \, B^{\mathsf{T}}$ 
 
 `Tensor::matmul`, `Tensor::matmul_A_BT`, `Tensor::matmul_AT_B`, and `ops::matmul` support both 2-D and batched 3-D tensors with matching batch dimension $B$ (no batch broadcasting).
 
+![Batched 3-D matmul diagram showing per-batch slices, gradient shapes, and OpenMP dispatch](images/batched_matmul.svg)
+
 ### Equations and shapes
 
 - **Forward** with $A : (B, M, K)$, $W : (B, K, N)$, $C : (B, M, N)$:
@@ -134,11 +122,7 @@ Each batch index $b$ is a completely independent 2-D matrix multiply with no cro
 
 On GPU, the same tiling principle applies with different memory latency/bandwidth numbers:
 
-```
-Global memory (DRAM): ~400 cycle latency, ~900 GB/s bandwidth
-Shared memory (SRAM): ~20 cycle latency,  ~19 TB/s bandwidth
-Registers:            ~1 cycle
-```
+![Typical GPU memory hierarchy comparing registers, shared memory, and global memory](images/gpu_memory_hierarchy.svg)
 
 The naive GPU kernel (`src/backend/cuda/matmul_naive.cu`, one thread per output element) reads `A` and `B` directly from global memory. The shared-memory tiled kernel (`src/backend/cuda/matmul_tiled.cu`, `TILE = 16`) stages `TILE × TILE` submatrices into on-chip shared memory with two `__syncthreads()` barriers per tile step:
 

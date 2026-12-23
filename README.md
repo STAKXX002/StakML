@@ -126,15 +126,7 @@ cd build
 
 ## Architecture
 
-```
-stakml::Tensor    - data storage, shape/strides, raw matmul
-    ↓
-stakml::ops::*    - functional layer: op_name_, inputs_, backward_fn_
-    ↓
-stakml::nn::*     - stateful layers (own parameters as shared_ptr<Tensor>)
-    ↓
-stakml::optim::*  - reads .grad_ buffers, updates weights in-place
-```
+![StakML architecture diagram showing Tensor, ops, nn, and optim layers](docs/images/architecture.svg)
 
 The graph is built implicitly during the forward pass. `tensor.backward()` does a topological sort and fires each `backward_fn_` in reverse.
 

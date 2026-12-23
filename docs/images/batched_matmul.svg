@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">Batched 3-D Matrix Multiply and Autograd</title>
+  <desc id="desc">3-D batched matmul (B,M,K) @ (B,K,N) -> (B,M,N) with per-batch slice math, gradient shapes, and OpenMP dispatch.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .slice-a { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.6; }
+    .slice-b { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.6; }
+    .slice-c { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.6; }
+    .panel { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.3; }
+    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
+    .label { fill: #1f2328; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; }
+    .small { fill: #424a53; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .op { fill: #57606a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 20px; font-weight: 700; }
+    .caption { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12.5px; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .slice-a { fill: #0c2d6b; stroke: #58a6ff; }
+      .slice-b { fill: #0f2d1a; stroke: #3fb950; }
+      .slice-c { fill: #2f2305; stroke: #d29922; }
+      .panel { fill: #161b22; stroke: #30363d; }
+      .heading { fill: #e6edf3; }
+      .label { fill: #e6edf3; }
+      .small { fill: #c9d1d9; }
+      .op { fill: #8b949e; }
+      .caption { fill: #e6edf3; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="758" height="298" rx="10"/>
+  <text class="heading" x="380" y="34" text-anchor="middle">Batched 3-D Matmul: (B, M, K) @ (B, K, N) → (B, M, N)</text>
+
+  <!-- Tensor A stack -->
+  <rect class="slice-a" x="92" y="64" width="110" height="72" rx="4"/>
+  <rect class="slice-a" x="78" y="76" width="110" height="72" rx="4"/>
+  <rect class="slice-a" x="64" y="88" width="110" height="72" rx="4"/>
+  <text class="label" x="119" y="129" text-anchor="middle">A[b]: M×K</text>
+  <text class="label" x="130" y="184" text-anchor="middle">A (B, M, K)</text>
+
+  <text class="op" x="248" y="128" text-anchor="middle">@</text>
+
+  <!-- Tensor B stack -->
+  <rect class="slice-b" x="320" y="64" width="90" height="84" rx="4"/>
+  <rect class="slice-b" x="306" y="76" width="90" height="84" rx="4"/>
+  <rect class="slice-b" x="292" y="88" width="90" height="84" rx="4"/>
+  <text class="label" x="337" y="135" text-anchor="middle">W[b]: K×N</text>
+  <text class="label" x="348" y="196" text-anchor="middle">W (B, K, N)</text>
+
+  <text class="op" x="458" y="128" text-anchor="middle">=</text>
+
+  <!-- Tensor C stack -->
+  <rect class="slice-c" x="530" y="64" width="120" height="72" rx="4"/>
+  <rect class="slice-c" x="516" y="76" width="120" height="72" rx="4"/>
+  <rect class="slice-c" x="502" y="88" width="120" height="72" rx="4"/>
+  <text class="label" x="562" y="129" text-anchor="middle">C[b]: M×N</text>
+  <text class="label" x="574" y="184" text-anchor="middle">C (B, M, N)</text>
+
+  <!-- Bottom info panels -->
+  <rect class="panel" x="36" y="214" width="330" height="68" rx="8"/>
+  <text class="caption" x="54" y="236">Backward (independent per batch b)</text>
+  <text class="small" x="54" y="255">dA[b] = dC[b] @ W[b]ᵀ   →  dA: (B, M, K)</text>
+  <text class="small" x="54" y="272">dW[b] = A[b]ᵀ @ dC[b]   →  dW: (B, K, N)</text>
+
+  <rect class="panel" x="394" y="214" width="330" height="68" rx="8"/>
+  <text class="caption" x="412" y="236">OpenMP Dispatch (contiguous 3-D only)</text>
+  <text class="small" x="412" y="255">B ≥ threads → parallel over batch b</text>
+  <text class="small" x="412" y="272">B &lt; threads → parallel inside each matmul</text>
+</svg>

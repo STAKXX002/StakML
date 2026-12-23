@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430" width="720" height="430" role="img" aria-labelledby="title desc">
+  <title id="title">StakML Autograd Computation Graph</title>
+  <desc id="desc">DAG from leaf tensors x, W, and b through matmul, add_bias, relu, log_softmax, and nll_loss.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .leaf { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.5; }
+    .op { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .loss { fill: #ffebe9; stroke: #cf222e; stroke-width: 1.5; }
+    .heading { fill: #1f2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; }
+    .label { fill: #1f2328; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; }
+    .note { fill: #57606a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .edge { stroke: #57606a; stroke-width: 1.8; fill: none; }
+    .edge-head { fill: #57606a; }
+    .bwd { fill: #8250df; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12px; font-weight: 600; }
+    .bwd-line { stroke: #8250df; stroke-width: 1.8; stroke-dasharray: 5 4; fill: none; }
+    .bwd-head { fill: #8250df; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .leaf { fill: #161b22; stroke: #8b949e; }
+      .op { fill: #0c2d6b; stroke: #58a6ff; }
+      .loss { fill: #490202; stroke: #f85149; }
+      .heading { fill: #e6edf3; }
+      .label { fill: #e6edf3; }
+      .note { fill: #8b949e; }
+      .edge { stroke: #8b949e; }
+      .edge-head { fill: #8b949e; }
+      .bwd { fill: #d2a8ff; }
+      .bwd-line { stroke: #d2a8ff; }
+      .bwd-head { fill: #d2a8ff; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="718" height="428" rx="10"/>
+  <text class="heading" x="360" y="32" text-anchor="middle">Dynamic Computation Graph (Forward ↓ / Backward ↑)</text>
+
+  <!-- Leaves x and W -->
+  <rect class="leaf" x="118" y="54" width="84" height="38" rx="8"/>
+  <text class="label" x="160" y="78" text-anchor="middle">x (leaf)</text>
+
+  <rect class="leaf" x="278" y="54" width="84" height="38" rx="8"/>
+  <text class="label" x="320" y="78" text-anchor="middle">W (leaf)</text>
+
+  <!-- Edges to matmul -->
+  <line class="edge" x1="160" y1="92" x2="215" y2="119"/>
+  <polygon class="edge-head" points="211,112 221,122 207,121"/>
+  <line class="edge" x1="320" y1="92" x2="265" y2="119"/>
+  <polygon class="edge-head" points="269,112 259,122 273,121"/>
+
+  <!-- matmul -->
+  <rect class="op" x="155" y="122" width="170" height="40" rx="8"/>
+  <text class="label" x="240" y="147" text-anchor="middle">matmul</text>
+  <text class="note" x="346" y="147">op_name_="matmul", inputs_={x, W}</text>
+
+  <!-- Leaf b -->
+  <rect class="leaf" x="55" y="188" width="78" height="40" rx="8"/>
+  <text class="label" x="94" y="213" text-anchor="middle">b (leaf)</text>
+  <line class="edge" x1="133" y1="208" x2="148" y2="208"/>
+  <polygon class="edge-head" points="145,203 155,208 145,213"/>
+
+  <!-- Edge matmul -> add_bias -->
+  <line class="edge" x1="240" y1="162" x2="240" y2="181"/>
+  <polygon class="edge-head" points="235,178 245,178 240,187"/>
+
+  <!-- add_bias -->
+  <rect class="op" x="155" y="188" width="170" height="40" rx="8"/>
+  <text class="label" x="240" y="213" text-anchor="middle">add_bias</text>
+  <text class="note" x="346" y="213">op_name_="add_bias", inputs_={xW, b}</text>
+
+  <!-- Edge add_bias -> relu -->
+  <line class="edge" x1="240" y1="228" x2="240" y2="247"/>
+  <polygon class="edge-head" points="235,244 245,244 240,253"/>
+
+  <!-- relu -->
+  <rect class="op" x="155" y="254" width="170" height="40" rx="8"/>
+  <text class="label" x="240" y="279" text-anchor="middle">relu</text>
+  <text class="note" x="346" y="279">op_name_="relu", inputs_={z}</text>
+
+  <!-- Edge relu -> log_softmax -->
+  <line class="edge" x1="240" y1="294" x2="240" y2="313"/>
+  <polygon class="edge-head" points="235,310 245,310 240,319"/>
+
+  <!-- log_softmax -->
+  <rect class="op" x="155" y="320" width="170" height="40" rx="8"/>
+  <text class="label" x="240" y="345" text-anchor="middle">log_softmax</text>
+  <text class="note" x="346" y="345">saves result.data_ (lsp_data)</text>
+
+  <!-- Edge log_softmax -> nll_loss -->
+  <line class="edge" x1="240" y1="360" x2="240" y2="375"/>
+  <polygon class="edge-head" points="235,372 245,372 240,380"/>
+
+  <!-- nll_loss -->
+  <rect class="loss" x="155" y="381" width="170" height="36" rx="8"/>
+  <text class="label" x="240" y="404" text-anchor="middle">nll_loss (scalar)</text>
+  <text class="note" x="346" y="404">seeds grad_ into log_softmax output</text>
+
+  <!-- Backward flow arrow on left -->
+  <line class="bwd-line" x1="34" y1="398" x2="34" y2="72"/>
+  <polygon class="bwd-head" points="28,76 40,76 34,64"/>
+  <text class="bwd" x="24" y="235" text-anchor="middle" transform="rotate(-90 24 235)">backward() order</text>
+</svg>

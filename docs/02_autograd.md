@@ -22,19 +22,7 @@ result.inputs_  = {a, b};         // who the parents are (shared_ptr)
 
 After a full forward pass, these links form a directed acyclic graph (DAG) — the computation graph. Leaf tensors (weights, inputs) have empty `inputs_`. Intermediate tensors point back to whoever created them.
 
-```
-   [x]    [W]
-     \    /
-     matmul         op_name_="matmul", inputs_={x, W}
-        |
-     add_bias       op_name_="add_bias", inputs_={matmul_out, b}
-        |
-      relu          op_name_="relu", inputs_={add_bias_out}
-        |
-     log_softmax
-        |
-  nll_loss (scalar)
-```
+![Autograd computation graph from x, W, b through matmul, add_bias, relu, log_softmax, and nll_loss](images/autograd_graph.svg)
 
 ## The backward pass
 
