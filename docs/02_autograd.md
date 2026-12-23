@@ -237,6 +237,37 @@ u = k(x + c x^3), \qquad t = \tanh(u), \qquad y = 0.5 x (1 + t)
   - Backward: $g_x \approx [1.0, -1.0830]$
 - **Why it works:** Applying the product rule to $0.5 x (1 + t)$ gives $0.5(1 + t) + 0.5 x (dt / dx)$, where $dt / dx = (1 - t^2)(du / dx)$ from the `tanh` derivative and chain rule. Unlike ReLU, GELU is smooth around $0$ and lets small negative inputs pass a smooth non-zero gradient.
 
+### `ops::embedding`
+
+Lookup table mapping integer token IDs `ids` of shape `(B, T)` to rows of a contiguous weight table `W` of shape `(V, D)`, returning shape `(B, T, D)` (also wrapped by standalone `nn::Embedding`, initialized with `std = 0.02`).
+
+- **Forward** (each flat token position `p = b * T + t` selects row `ids[p]`):
+
+```math
+Y_{b,t,d} = W_{\text{ids}[b,t], d}
+```
+
+- **Backward** (scatter-add into `W->grad_` of shape `(V, D)`):
+
+```math
+g_{W,v,d} += \sum_{\text{ids}[b,t] = v} g_{Y,b,t,d}
+```
+
+- **Worked example** (from `test_embedding_backward_repeated_ids_manual`, `V = 4, D = 2`, `B = 1, T = 3`, `ids = [2, 0, 2]`):
+  - Forward picks rows `W[2]`, `W[0]`, `W[2]` into `Y` of shape `(1, 3, 2)`.
+  - Upstream gradient:
+
+```math
+g_Y = \begin{bmatrix} 0.1 & 0.2 \\ 1.0 & -0.5 \\ 0.3 & 0.4 \end{bmatrix}
+```
+
+  - Backward into `W->grad_` (shape `(4, 2)`):
+    - row `0`: `[1.0, -0.5]` (selected once at position `1`)
+    - row `1`: `[0.0, 0.0]` (unused)
+    - row `2`: `[0.4, 0.6]` (summed from positions `0` and `2`)
+    - row `3`: `[0.0, 0.0]` (unused)
+- **Why it works:** Embedding lookup is equivalent to multiplying a one-hot matrix $E$ of shape `(B * T, V)` by $W$, so its gradient is $E^T g_Y$, which sums every upstream row that selected token $v$. Forward gathers disjoint output rows in parallel with OpenMP; backward runs sequentially so repeated token IDs never race on `gW[id * D + d]` and float summation stays deterministic.
+
 ### `ops::layer_norm`
 
 Normalizes each row independently across the last dimension `D` (supports 2-D `(N, D)`, 3-D `(B, T, D)`, and higher ranks; wrapped by `nn::LayerNorm`). Saves normalized values `x_hat_data` and per-row inverse std `inv_std_data` for backward.

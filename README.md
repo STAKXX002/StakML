@@ -155,3 +155,4 @@ Status: vecadd verified on 780M. matmul, relu, conv in progress.
 - [`docs/05_loss.md`](docs/05_loss.md)
 - [`docs/06_optimizers.md`](docs/06_optimizers.md)
 - [`docs/07_conv.md`](docs/07_conv.md)
+- [`docs/08_attention.md`](docs/08_attention.md)

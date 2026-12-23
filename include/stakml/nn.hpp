@@ -143,6 +143,76 @@ struct LayerNorm : public Module {
     }
 };
 
+// ── MultiHeadAttention ───────────────────────────────────────────────────────
+// Self-attention over {B, T, d_model} → {B, T, d_model}.
+// Splits and merges heads with true (B,T,H,d) <-> (B,H,T,d) permutations.
+//
+struct MultiHeadAttention : public Module {
+    size_t d_model;
+    size_t n_heads;
+    size_t head_dim;
+    bool   causal;
+
+    std::shared_ptr<Linear> Wq;
+    std::shared_ptr<Linear> Wk;
+    std::shared_ptr<Linear> Wv;
+    std::shared_ptr<Linear> Wo;
+
+    MultiHeadAttention(size_t d_model, size_t n_heads, bool causal = false)
+        : d_model(d_model), n_heads(n_heads), head_dim(0), causal(causal)
+    {
+        if (n_heads == 0 || d_model % n_heads != 0)
+            throw std::runtime_error("MultiHeadAttention: d_model must be divisible by n_heads");
+        head_dim = d_model / n_heads;
+        Wq = std::make_shared<Linear>(d_model, d_model);
+        Wk = std::make_shared<Linear>(d_model, d_model);
+        Wv = std::make_shared<Linear>(d_model, d_model);
+        Wo = std::make_shared<Linear>(d_model, d_model);
+    }
+
+    Tensor forward(std::shared_ptr<Tensor> x) override {
+        if (x->ndim() != 3)
+            throw std::runtime_error("MultiHeadAttention::forward: input must be 3-D {B, T, d_model}");
+        if (!x->is_contiguous())
+            throw std::runtime_error("MultiHeadAttention::forward: input must be contiguous");
+        if (x->shape_[2] != d_model)
+            throw std::runtime_error("MultiHeadAttention::forward: last dim must equal d_model");
+
+        size_t B = x->shape_[0];
+        size_t T = x->shape_[1];
+
+        auto x2d = std::make_shared<Tensor>(ops::reshape(x, {B * T, d_model}));
+        auto Q   = std::make_shared<Tensor>(ops::reshape(
+                       std::make_shared<Tensor>(Wq->forward(x2d)), {B, T, d_model}));
+        auto K   = std::make_shared<Tensor>(ops::reshape(
+                       std::make_shared<Tensor>(Wk->forward(x2d)), {B, T, d_model}));
+        auto V   = std::make_shared<Tensor>(ops::reshape(
+                       std::make_shared<Tensor>(Wv->forward(x2d)), {B, T, d_model}));
+
+        auto Qh = std::make_shared<Tensor>(ops::split_heads(Q, n_heads));
+        auto Kh = std::make_shared<Tensor>(ops::split_heads(K, n_heads));
+        auto Vh = std::make_shared<Tensor>(ops::split_heads(V, n_heads));
+
+        auto attn = std::make_shared<Tensor>(
+                        ops::scaled_dot_product_attention(Qh, Kh, Vh, causal));
+        auto merged = std::make_shared<Tensor>(ops::merge_heads(attn, B, n_heads));
+
+        auto out2d = std::make_shared<Tensor>(
+                         Wo->forward(std::make_shared<Tensor>(ops::reshape(merged, {B * T, d_model}))));
+        return ops::reshape(out2d, {B, T, d_model});
+    }
+
+    std::vector<std::shared_ptr<Tensor>> parameters() const override {
+        return {Wq->W, Wq->b, Wk->W, Wk->b, Wv->W, Wv->b, Wo->W, Wo->b};
+    }
+
+    void print_info() const {
+        std::cout << "MultiHeadAttention(d_model=" << d_model
+                  << ", n_heads=" << n_heads
+                  << ", causal=" << (causal ? "true" : "false") << ")\n";
+    }
+};
+
 // ── Activations ──────────────────────────────────────────────────────────────
 struct ReLU : public Module {
     Tensor forward(std::shared_ptr<Tensor> x) override {

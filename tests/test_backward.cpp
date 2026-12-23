@@ -656,6 +656,93 @@ void test_sdpa_causal_gradcheck_and_invariance() {
     grad_check(V, loss_fn);
 }
 
+// ── MultiHeadAttention: per-head equivalence, causal invariance, grad check ───
+void test_mha_matches_per_head_forward() {
+    const size_t B = 2, T = 3, D = 4, H = 2, hd = 2;
+    auto x = std::make_shared<Tensor>(Tensor::randn({B, T, D}, 0.0f, 0.5f));
+
+    for (bool causal : {false, true}) {
+        nn::MultiHeadAttention mha(D, H, causal);
+        ASSERT(mha.parameters().size() == 8u);
+
+        Tensor out_mha = mha.forward(x);
+        ASSERT(out_mha.shape_ == (std::vector<size_t>{B, T, D}));
+
+        // Reference: project Q, K, V, compute each head h separately, concat, apply Wo
+        auto x2d = std::make_shared<Tensor>(ops::reshape(x, {B * T, D}));
+        Tensor Q = ops::reshape(std::make_shared<Tensor>(mha.Wq->forward(x2d)), {B, T, D});
+        Tensor K = ops::reshape(std::make_shared<Tensor>(mha.Wk->forward(x2d)), {B, T, D});
+        Tensor V = ops::reshape(std::make_shared<Tensor>(mha.Wv->forward(x2d)), {B, T, D});
+
+        Tensor concat({B, T, D});
+        for (size_t b = 0; b < B; ++b) {
+            for (size_t h = 0; h < H; ++h) {
+                auto q_h = std::make_shared<Tensor>(std::vector<size_t>{1, T, hd});
+                auto k_h = std::make_shared<Tensor>(std::vector<size_t>{1, T, hd});
+                auto v_h = std::make_shared<Tensor>(std::vector<size_t>{1, T, hd});
+                for (size_t t = 0; t < T; ++t) {
+                    for (size_t d = 0; d < hd; ++d) {
+                        q_h->at({0, t, d}) = Q.at({b, t, h * hd + d});
+                        k_h->at({0, t, d}) = K.at({b, t, h * hd + d});
+                        v_h->at({0, t, d}) = V.at({b, t, h * hd + d});
+                    }
+                }
+                Tensor o_h = ops::scaled_dot_product_attention(q_h, k_h, v_h, causal);
+                for (size_t t = 0; t < T; ++t)
+                    for (size_t d = 0; d < hd; ++d)
+                        concat.at({b, t, h * hd + d}) = o_h.at({0, t, d});
+            }
+        }
+        auto c2d = std::make_shared<Tensor>(ops::reshape(std::make_shared<Tensor>(concat), {B * T, D}));
+        Tensor ref = ops::reshape(std::make_shared<Tensor>(mha.Wo->forward(c2d)), {B, T, D});
+
+        for (size_t i = 0; i < B * T * D; ++i)
+            ASSERT_NEAR(out_mha.raw_ptr()[i], ref.raw_ptr()[i], 1e-5f);
+    }
+}
+
+void test_mha_causal_invariance() {
+    nn::MultiHeadAttention mha(4, 2, /*causal=*/true);
+    auto x1 = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    auto x2 = std::make_shared<Tensor>(*x1);
+    x2->data_ = std::make_shared<std::vector<float>>(*x1->data_);
+    for (size_t b = 0; b < 2; ++b)
+        for (size_t d = 0; d < 4; ++d)
+            x2->at({b, 2, d}) += 3.5f;
+
+    Tensor y1 = mha.forward(x1);
+    Tensor y2 = mha.forward(x2);
+    for (size_t b = 0; b < 2; ++b)
+        for (size_t t = 0; t < 2; ++t)
+            for (size_t d = 0; d < 4; ++d)
+                ASSERT_NEAR(y1.at({b, t, d}), y2.at({b, t, d}), 1e-5f);
+}
+
+void test_mha_backward_gradcheck() {
+    nn::MultiHeadAttention mha(4, 2, /*causal=*/true);
+    auto x = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    std::vector<float> w(24);
+    for (size_t i = 0; i < 24; ++i)
+        w[i] = 0.25f * static_cast<float>((static_cast<int>(i) * 5 % 9) - 4) + 0.1f;
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = mha.forward(x);
+        float s = 0.0f;
+        for (size_t i = 0; i < 24; ++i) s += y.raw_ptr()[i] * w[i];
+        return s;
+    };
+
+    Tensor y = mha.forward(x);
+    for (size_t i = 0; i < 24; ++i) y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+    grad_check(mha.Wq->W, loss_fn);
+    grad_check(mha.Wk->W, loss_fn);
+    grad_check(mha.Wv->W, loss_fn);
+    grad_check(mha.Wo->W, loss_fn);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -1069,6 +1156,11 @@ int main() {
     std::cout << "\n── scaled dot-product attention ──────────\n";
     RUN_TEST(test_sdpa_backward_gradcheck);
     RUN_TEST(test_sdpa_causal_gradcheck_and_invariance);
+
+    std::cout << "\n── MultiHeadAttention ────────────────────\n";
+    RUN_TEST(test_mha_matches_per_head_forward);
+    RUN_TEST(test_mha_causal_invariance);
+    RUN_TEST(test_mha_backward_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
