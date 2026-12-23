@@ -197,6 +197,9 @@ target_link_libraries(full_tournament stakml)
 add_executable(cifar_cnn examples/cifar_cnn.cpp)
 target_link_libraries(cifar_cnn stakml)
 
+add_executable(train_gpt examples/train_gpt.cpp)
+target_link_libraries(train_gpt stakml)
+
 # ── Convenience target ────────────────────────────────────────────────────────
 add_custom_target(run_tests
     COMMAND ./test_tensor
