@@ -329,6 +329,31 @@ void test_mul_scalar_backward_gradcheck() {
     grad_check(x, loss_fn);
 }
 
+// ── sigmoid backward: grad check ──────────────────────────────────────────────
+void test_sigmoid_backward_gradcheck() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 4},
+        std::vector<float>{-1.5f, 0.2f, 1.3f, -0.4f});
+    float w[4] = {0.5f, -1.3f, 0.9f, 1.2f};
+
+    // loss = sum(w * sigmoid(x)) — non-unit upstream grad checks chain rule
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::sigmoid(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 4; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    // run backward once to get analytic grads
+    Tensor y = ops::sigmoid(x);
+    for (size_t i = 0; i < 4; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
     std::cout << "══════════════════════════════════════════\n";
@@ -347,6 +372,9 @@ int main() {
 
     std::cout << "\n── mul_scalar ────────────────────────────\n";
     RUN_TEST(test_mul_scalar_backward_gradcheck);
+
+    std::cout << "\n── sigmoid ───────────────────────────────\n";
+    RUN_TEST(test_sigmoid_backward_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);

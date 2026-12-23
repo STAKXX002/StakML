@@ -181,6 +181,25 @@ inline Tensor sigmoid(std::shared_ptr<Tensor> x) {
     Tensor result = x->sigmoid();
     result.op_name_ = "sigmoid";
     result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+    auto out_data = result.data_;       // reuse forward output y = sigmoid(x)
+
+    result.backward_fn_ = [x, grad_out, out_data]() {
+        // d_x += d_out * y * (1 - y)
+        // grad_out holds dL/d_result, we push dL/dx into x->grad()
+        size_t n = x->num_elements();
+        const float* yp  = out_data->data();
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            float y = yp[i];
+            gxp[i] += gop[i] * y * (1.0f - y);
+        }
+    };
+
     return result;
 }
 
