@@ -775,6 +775,40 @@ inline Tensor merge_heads(std::shared_ptr<Tensor> x, size_t B, size_t n_heads) {
     return result;
 }
 
+// ── scaled_dot_product_attention ─────────────────────────────────────────────
+// Q: {B, Tq, dk}, K: {B, Tk, dk}, V: {B, Tk, dv} → {B, Tq, dv}
+// Composed from existing graph ops so backward flows through automatically.
+inline Tensor scaled_dot_product_attention(
+    std::shared_ptr<Tensor> Q,
+    std::shared_ptr<Tensor> K,
+    std::shared_ptr<Tensor> V,
+    bool causal = false)
+{
+    if (Q->ndim() != 3 || K->ndim() != 3 || V->ndim() != 3)
+        throw std::runtime_error("scaled_dot_product_attention: Q, K, V must be 3-D");
+    size_t B  = Q->shape_[0];
+    size_t Tq = Q->shape_[1];
+    size_t dk = Q->shape_[2];
+    size_t Tk = K->shape_[1];
+    if (K->shape_[0] != B || V->shape_[0] != B)
+        throw std::runtime_error("scaled_dot_product_attention: batch dims must match");
+    if (K->shape_[2] != dk)
+        throw std::runtime_error("scaled_dot_product_attention: Q and K last dims must match");
+    if (V->shape_[1] != Tk)
+        throw std::runtime_error("scaled_dot_product_attention: K and V seq dims must match");
+    if (causal && Tq != Tk)
+        throw std::runtime_error("scaled_dot_product_attention: causal mask requires Tq == Tk");
+
+    auto Kt      = std::make_shared<Tensor>(transpose_last2(K));
+    auto scores  = std::make_shared<Tensor>(matmul(Q, Kt));
+    float scale  = 1.0f / std::sqrt(static_cast<float>(dk));
+    auto scaled  = std::make_shared<Tensor>(mul_scalar(scores, scale));
+    if (causal)
+        scaled = std::make_shared<Tensor>(causal_mask(scaled));
+    auto weights = std::make_shared<Tensor>(softmax(scaled));
+    return matmul(weights, V);
+}
+
 // ── Graph inspection helper ──────────────────────────────────────────────────
 // Prints the op chain from a result node back to leaves.
 // Useful for debugging — run this after a forward pass to see the graph.

@@ -586,6 +586,76 @@ void test_split_merge_heads_perm_and_gradcheck() {
     grad_check(split, loss_merge);
 }
 
+// ── scaled dot-product attention ──────────────────────────────────────────────
+void test_sdpa_backward_gradcheck() {
+    auto Q = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    auto K = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    auto V = std::make_shared<Tensor>(Tensor::randn({2, 3, 3}, 0.0f, 0.5f));
+    std::vector<float> w(18);
+    for (size_t i = 0; i < 18; ++i)
+        w[i] = 0.25f * static_cast<float>((static_cast<int>(i) * 5 % 7) - 3) + 0.1f;
+
+    auto loss_fn = [&]() -> float {
+        Tensor out = ops::scaled_dot_product_attention(Q, K, V, /*causal=*/false);
+        float s = 0.0f;
+        for (size_t i = 0; i < 18; ++i) s += out.raw_ptr()[i] * w[i];
+        return s;
+    };
+
+    Tensor out = ops::scaled_dot_product_attention(Q, K, V, /*causal=*/false);
+    ASSERT(out.shape_ == (std::vector<size_t>{2, 3, 3}));
+    for (size_t i = 0; i < 18; ++i) out.grad().raw_ptr()[i] = w[i];
+    out.backward();
+
+    grad_check(Q, loss_fn);
+    grad_check(K, loss_fn);
+    grad_check(V, loss_fn);
+}
+
+void test_sdpa_causal_gradcheck_and_invariance() {
+    auto Q = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    auto K = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}, 0.0f, 0.5f));
+    auto V = std::make_shared<Tensor>(Tensor::randn({2, 3, 3}, 0.0f, 0.5f));
+    std::vector<float> w(18);
+    for (size_t i = 0; i < 18; ++i)
+        w[i] = 0.3f * static_cast<float>((static_cast<int>(i) * 3 % 7) - 3) - 0.1f;
+
+    // Causal invariance: mutating future token t=2 must not affect t=0, 1
+    Tensor out_before = ops::scaled_dot_product_attention(Q, K, V, /*causal=*/true);
+    auto Q2 = std::make_shared<Tensor>(*Q); Q2->data_ = std::make_shared<std::vector<float>>(*Q->data_);
+    auto K2 = std::make_shared<Tensor>(*K); K2->data_ = std::make_shared<std::vector<float>>(*K->data_);
+    auto V2 = std::make_shared<Tensor>(*V); V2->data_ = std::make_shared<std::vector<float>>(*V->data_);
+    for (size_t b = 0; b < 2; ++b) {
+        for (size_t d = 0; d < 4; ++d) {
+            Q2->at({b, 2, d}) += 3.0f;
+            K2->at({b, 2, d}) -= 2.5f;
+        }
+        for (size_t d = 0; d < 3; ++d)
+            V2->at({b, 2, d}) += 4.0f;
+    }
+    Tensor out_after = ops::scaled_dot_product_attention(Q2, K2, V2, /*causal=*/true);
+    for (size_t b = 0; b < 2; ++b)
+        for (size_t t = 0; t < 2; ++t)
+            for (size_t d = 0; d < 3; ++d)
+                ASSERT_NEAR(out_before.at({b, t, d}), out_after.at({b, t, d}), 1e-6f);
+
+    // Weighted gradcheck for Q, K, V under causal masking
+    auto loss_fn = [&]() -> float {
+        Tensor out = ops::scaled_dot_product_attention(Q, K, V, /*causal=*/true);
+        float s = 0.0f;
+        for (size_t i = 0; i < 18; ++i) s += out.raw_ptr()[i] * w[i];
+        return s;
+    };
+
+    Tensor out = ops::scaled_dot_product_attention(Q, K, V, /*causal=*/true);
+    for (size_t i = 0; i < 18; ++i) out.grad().raw_ptr()[i] = w[i];
+    out.backward();
+
+    grad_check(Q, loss_fn);
+    grad_check(K, loss_fn);
+    grad_check(V, loss_fn);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -995,6 +1065,10 @@ int main() {
     RUN_TEST(test_softmax_3d_gradcheck);
     RUN_TEST(test_causal_mask_gradcheck);
     RUN_TEST(test_split_merge_heads_perm_and_gradcheck);
+
+    std::cout << "\n── scaled dot-product attention ──────────\n";
+    RUN_TEST(test_sdpa_backward_gradcheck);
+    RUN_TEST(test_sdpa_causal_gradcheck_and_invariance);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
