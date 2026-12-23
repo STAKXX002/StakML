@@ -4,9 +4,11 @@ Matrix multiply is the single most important operation in a neural network. Ever
 
 ## The naive algorithm
 
-$$C_{i,j} = \sum_{k=0}^{K-1} A_{i,k} B_{k,j}$$
+```math
+C_{i,j} = \sum_{k=0}^{K-1} A_{i,k} B_{k,j}
+```
 
-Three nested loops, $O(M \cdot K \cdot N)$ multiply-adds. For a $1024 \times 1024$ square multiply: ~1 billion multiply-adds. This is trivially correct but slow on modern CPUs because of memory access patterns.
+Three nested loops, $O(M K N)$ multiply-adds. For a $1024 \times 1024$ square multiply: ~1 billion multiply-adds. This is trivially correct but slow on modern CPUs because of memory access patterns.
 
 ## Why the naive version is slow: memory hierarchy
 
@@ -63,13 +65,13 @@ Key details:
 
 ## The three matmul variants
 
-The backward pass needs not just $C = A B$ but also $dA = dC \, B^{\mathsf{T}}$ and $dB = A^{\mathsf{T}} dC$. Rather than calling `.transpose()` (which makes a tensor non-contiguous), StakML provides three blocked kernels that handle the transposed access patterns directly:
+The backward pass needs not just $C = A B$ but also $dA = dC B^T$ and $dB = A^T dC$. Rather than calling `.transpose()` (which makes a tensor non-contiguous), StakML provides three blocked kernels that handle the transposed access patterns directly:
 
 | Function | Computes | 2-D shapes | 3-D shapes | Used for |
 |---|---|---|---|---|
-| `matmul(A, B)` | $A B$ | $(M,K) \times (K,N) \to (M,N)$ | $(B,M,K) \times (B,K,N) \to (B,M,N)$ | forward pass |
-| `matmul_A_BT(A, B)` | $A B^{\mathsf{T}}$ | $(M,K) \times (N,K) \to (M,N)$ | $(B,M,K) \times (B,N,K) \to (B,M,N)$ | backward: $dA = dC \, B^{\mathsf{T}}$ |
-| `matmul_AT_B(A, B)` | $A^{\mathsf{T}} B$ | $(M,K) \times (M,N) \to (K,N)$ | $(B,M,K) \times (B,M,N) \to (B,K,N)$ | backward: $dB = A^{\mathsf{T}} dC$ |
+| `matmul(A, B)` | $AB$ | `(M, K) x (K, N) -> (M, N)` | `(B, M, K) x (B, K, N) -> (B, M, N)` | forward pass |
+| `matmul_A_BT(A, B)` | $AB^T$ | `(M, K) x (N, K) -> (M, N)` | `(B, M, K) x (B, N, K) -> (B, M, N)` | backward: $dA = dC B^T$ |
+| `matmul_AT_B(A, B)` | $A^TB$ | `(M, K) x (M, N) -> (K, N)` | `(B, M, K) x (B, M, N) -> (B, K, N)` | backward: $dB = A^T dC$ |
 
 ## Batched 3-D matmul with autograd
 
@@ -79,31 +81,60 @@ The backward pass needs not just $C = A B$ but also $dA = dC \, B^{\mathsf{T}}$ 
 
 ### Equations and shapes
 
-- **Forward** with $A : (B, M, K)$, $W : (B, K, N)$, $C : (B, M, N)$:
-  $$C_{b,i,j} = \sum_{k=0}^{K-1} A_{b,i,k} W_{b,k,j} \qquad \text{for } b \in \{0, \dots, B-1\}$$
-- **Backward** with upstream gradient $g_C : (B, M, N)$ (computed in `ops::matmul` via `dC.matmul_A_BT(*b)` and `a->matmul_AT_B(dC)`, then accumulated flat via `accumulate`):
-  $$g_A \mathrel{+}= dA, \quad dA_{b} = g_{C,b} W_{b}^{\mathsf{T}} \qquad \bigl(g_C : (B,M,N),\; W : (B,K,N) \implies dA, g_A : (B,M,K)\bigr)$$
-  $$g_W \mathrel{+}= dW, \quad dW_{b} = A_{b}^{\mathsf{T}} g_{C,b} \qquad \bigl(A : (B,M,K),\; g_C : (B,M,N) \implies dW, g_W : (B,K,N)\bigr)$$
+- **Forward** with `A` of shape `(B, M, K)`, `W` of shape `(B, K, N)`, and `C` of shape `(B, M, N)`:
+
+```math
+C_{b,i,j} = \sum_{k=0}^{K-1} A_{b,i,k} W_{b,k,j}, \qquad b \in \{0, \dots, B-1\}
+```
+
+- **Backward** with upstream gradient $g_C$ of shape `(B, M, N)` (computed in `ops::matmul` via `dC.matmul_A_BT(*b)` and `a->matmul_AT_B(dC)`, then accumulated flat via `accumulate`):
+
+```math
+g_A += dA, \qquad dA_b = g_{C,b} W_b^T
+```
+
+```math
+g_W += dW, \qquad dW_b = A_b^T g_{C,b}
+```
+
+  Here $dA$ and $g_A$ have shape `(B, M, K)`, and $dW$ and $g_W$ have shape `(B, K, N)`.
 
 ### Worked numeric example
 
-Take $B = 2, M = 2, K = 2, N = 2$:
+Take `B = 2, M = 2, K = 2, N = 2`:
 
-- $A_0 = \begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix},\; W_0 = \begin{bmatrix} 1 & 0 \\ 2 & 1 \end{bmatrix}$ → $C_0 = A_0 W_0 = \begin{bmatrix} 5 & 2 \\ 11 & 4 \end{bmatrix}$
-- $A_1 = \begin{bmatrix} 2 & -1 \\ 0 & 3 \end{bmatrix},\; W_1 = \begin{bmatrix} 3 & 1 \\ -1 & 2 \end{bmatrix}$ → $C_1 = A_1 W_1 = \begin{bmatrix} 7 & 0 \\ -3 & 6 \end{bmatrix}$
+```math
+A_0 = \begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix}, \quad
+W_0 = \begin{bmatrix} 1 & 0 \\ 2 & 1 \end{bmatrix}, \quad
+C_0 = A_0 W_0 = \begin{bmatrix} 5 & 2 \\ 11 & 4 \end{bmatrix}
+```
+
+```math
+A_1 = \begin{bmatrix} 2 & -1 \\ 0 & 3 \end{bmatrix}, \quad
+W_1 = \begin{bmatrix} 3 & 1 \\ -1 & 2 \end{bmatrix}, \quad
+C_1 = A_1 W_1 = \begin{bmatrix} 7 & 0 \\ -3 & 6 \end{bmatrix}
+```
 
 Suppose the upstream gradients are:
 
-- $g_{C,0} = \begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix}$, $g_{C,1} = \begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix}$
+```math
+g_{C,0} = \begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix}, \qquad
+g_{C,1} = \begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix}
+```
 
 Then each batch slice differentiates independently:
 
-- $dA_0 = g_{C,0} W_0^{\mathsf{T}} = \begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix}\begin{bmatrix} 1 & 2 \\ 0 & 1 \end{bmatrix} = \begin{bmatrix} 1 & 2 \\ 0 & 2 \end{bmatrix}$,
-  $dW_0 = A_0^{\mathsf{T}} g_{C,0} = \begin{bmatrix} 1 & 3 \\ 2 & 4 \end{bmatrix}\begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix} = \begin{bmatrix} 1 & 6 \\ 2 & 8 \end{bmatrix}$
-- $dA_1 = g_{C,1} W_1^{\mathsf{T}} = \begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix}\begin{bmatrix} 3 & -1 \\ 1 & 2 \end{bmatrix} = \begin{bmatrix} 1 & 2 \\ -2 & 3 \end{bmatrix}$,
-  $dW_1 = A_1^{\mathsf{T}} g_{C,1} = \begin{bmatrix} 2 & 0 \\ -1 & 3 \end{bmatrix}\begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix} = \begin{bmatrix} 0 & 2 \\ -3 & 2 \end{bmatrix}$
+```math
+dA_0 = g_{C,0} W_0^T = \begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix}\begin{bmatrix} 1 & 2 \\ 0 & 1 \end{bmatrix} = \begin{bmatrix} 1 & 2 \\ 0 & 2 \end{bmatrix}, \qquad
+dW_0 = A_0^T g_{C,0} = \begin{bmatrix} 1 & 3 \\ 2 & 4 \end{bmatrix}\begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix} = \begin{bmatrix} 1 & 6 \\ 2 & 8 \end{bmatrix}
+```
 
-So $dA$ has shape $(2, 2, 2)$ and $dW$ has shape $(2, 2, 2)$, accumulated into `a->grad()` and `b->grad()`.
+```math
+dA_1 = g_{C,1} W_1^T = \begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix}\begin{bmatrix} 3 & -1 \\ 1 & 2 \end{bmatrix} = \begin{bmatrix} 1 & 2 \\ -2 & 3 \end{bmatrix}, \qquad
+dW_1 = A_1^T g_{C,1} = \begin{bmatrix} 2 & 0 \\ -1 & 3 \end{bmatrix}\begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix} = \begin{bmatrix} 0 & 2 \\ -3 & 2 \end{bmatrix}
+```
+
+So $dA$ has shape `(2, 2, 2)` and $dW$ has shape `(2, 2, 2)`, accumulated into `a->grad()` and `b->grad()`.
 
 ### Why it works
 

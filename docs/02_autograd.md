@@ -86,100 +86,161 @@ The closure captures `x` (the input) and `grad_out` (the result's gradient buffe
 
 ## Operation backward rules
 
-All ops below live in `include/stakml/ops.hpp`, use `#pragma omp parallel for schedule(static)` in `backward_fn_`, and accumulate into input gradients (`+=` / `-=`). Let $g_y = \frac{\partial L}{\partial y}$ denote the upstream gradient stored in `grad_out`.
+All ops below live in `include/stakml/ops.hpp`, use `#pragma omp parallel for schedule(static)` in `backward_fn_`, and accumulate into input gradients (`+=` / `-=`). Let $g_y = \partial L / \partial y$ denote the upstream gradient stored in `grad_out`, and let $S$ denote any matching tensor shape.
 
 ### `ops::add`
 
-Element-wise addition with identical input shapes ($S$ denotes any matching shape).
+Element-wise addition with identical input shapes.
 
-- **Forward:** $y = a + b$, with $a, b, y : S$
+- **Forward:** $y = a + b$ with shapes $S$ for $a$, $b$, and $y$.
 - **Backward:**
-  $$g_a \mathrel{+}= g_y, \qquad g_b \mathrel{+}= g_y \qquad (g_a, g_b, g_y : S)$$
-- **Worked example** (from `test_add_backward_gradcheck`):
-  - $a = [0.5,\; -0.3,\; 1.2]$, $b = [-0.7,\; 0.2,\; 0.9]$, shape $(1, 3)$
-  - Forward: $y = [-0.2,\; -0.1,\; 2.1]$
-  - Upstream gradient: $g_y = [0.3,\; -1.1,\; 0.7]$
-  - Backward: $g_a = [0.3,\; -1.1,\; 0.7]$, $g_b = [0.3,\; -1.1,\; 0.7]$
-- **Why it works:** Since $\frac{\partial (a_i + b_i)}{\partial a_i} = 1$ and $\frac{\partial (a_i + b_i)}{\partial b_i} = 1$, addition passes the upstream gradient unchanged to both inputs. Each loop iteration accesses only index `i`, so parallel execution is safe even if `a` and `b` alias (in which case `a->grad()` receives $2 g_y$).
+
+```math
+g_a += g_y, \qquad g_b += g_y
+```
+
+  All three tensors ($g_a$, $g_b$, $g_y$) have shape $S$.
+
+- **Worked example** (from `test_add_backward_gradcheck`, shape `(1, 3)`):
+  - $a = [0.5, -0.3, 1.2]$, $b = [-0.7, 0.2, 0.9]$
+  - Forward: $y = [-0.2, -0.1, 2.1]$
+  - Upstream gradient: $g_y = [0.3, -1.1, 0.7]$
+  - Backward: $g_a = [0.3, -1.1, 0.7]$, $g_b = [0.3, -1.1, 0.7]$
+- **Why it works:** Since $\partial (a_i + b_i) / \partial a_i = 1$ and $\partial (a_i + b_i) / \partial b_i = 1$, addition passes the upstream gradient unchanged to both inputs. Each loop iteration accesses only index `i`, so parallel execution is safe even if `a` and `b` alias (in which case `a->grad()` receives $2 g_y$).
 
 ### `ops::sub`
 
 Element-wise subtraction with identical input shapes.
 
-- **Forward:** $y = a - b$, with $a, b, y : S$
+- **Forward:** $y = a - b$ with shapes $S$ for $a$, $b$, and $y$.
 - **Backward:**
-  $$g_a \mathrel{+}= g_y, \qquad g_b \mathrel{-}= g_y \qquad (g_a, g_b, g_y : S)$$
-- **Worked example** (from `test_sub_backward_gradcheck`):
-  - $a = [0.5,\; -0.3,\; 1.2]$, $b = [-0.7,\; 0.2,\; 0.9]$, shape $(1, 3)$
-  - Forward: $y = [1.2,\; -0.5,\; 0.3]$
-  - Upstream gradient: $g_y = [0.4,\; -1.2,\; 0.8]$
-  - Backward: $g_a = [0.4,\; -1.2,\; 0.8]$, $g_b = [-0.4,\; 1.2,\; -0.8]$
-- **Why it works:** $\frac{\partial (a_i - b_i)}{\partial a_i} = +1$ and $\frac{\partial (a_i - b_i)}{\partial b_i} = -1$. Nudging $b_i$ upward decreases $y_i$ by the same amount, so the gradient into $b$ is negated. If `a` and `b` alias, `gap[i] += gop[i]; gbp[i] -= gop[i];` cancels to $0$, matching $\frac{d}{da}(a - a) = 0$.
+
+```math
+g_a += g_y, \qquad g_b -= g_y
+```
+
+  All three tensors ($g_a$, $g_b$, $g_y$) have shape $S$.
+
+- **Worked example** (from `test_sub_backward_gradcheck`, shape `(1, 3)`):
+  - $a = [0.5, -0.3, 1.2]$, $b = [-0.7, 0.2, 0.9]$
+  - Forward: $y = [1.2, -0.5, 0.3]$
+  - Upstream gradient: $g_y = [0.4, -1.2, 0.8]$
+  - Backward: $g_a = [0.4, -1.2, 0.8]$, $g_b = [-0.4, 1.2, -0.8]$
+- **Why it works:** $\partial (a_i - b_i) / \partial a_i = +1$ and $\partial (a_i - b_i) / \partial b_i = -1$. Nudging $b_i$ upward decreases $y_i$ by the same amount, so the gradient into $b$ is negated. If `a` and `b` alias, `gap[i] += gop[i]; gbp[i] -= gop[i];` cancels to $0$, matching $d(a - a)/da = 0$.
 
 ### `ops::mul_scalar`
 
-Multiplies every element of a tensor by a constant scalar $s \in \mathbb{R}$.
+Multiplies every element of a tensor by a constant scalar $s$.
 
-- **Forward:** $y = s \cdot x$, with $x, y : S$ and scalar $s \in \mathbb{R}$
+- **Forward:** $y = s x$ with shapes $S$ for $x$ and $y$, and scalar $s \in \mathbb{R}$.
 - **Backward:**
-  $$g_x \mathrel{+}= s \cdot g_y \qquad (g_x, g_y : S)$$
-- **Worked example** (from `test_mul_scalar_backward_gradcheck`):
-  - $x = [-1.5,\; 0.3,\; 2.0,\; -0.7]$, shape $(1, 4)$, $s = -2.5$
-  - Forward: $y = [3.75,\; -0.75,\; -5.0,\; 1.75]$
-  - Upstream gradient: $g_y = [0.3,\; -1.1,\; 0.7,\; 1.4]$
-  - Backward: $g_x = [-0.75,\; 2.75,\; -1.75,\; -3.5]$
-- **Why it works:** Scaling is linear with derivative $\frac{\partial (s x_i)}{\partial x_i} = s$. Negative $s$ flips the sign of the upstream gradient, and $|s|$ scales its magnitude.
+
+```math
+g_x += s g_y
+```
+
+  Both $g_x$ and $g_y$ have shape $S$.
+
+- **Worked example** (from `test_mul_scalar_backward_gradcheck`, shape `(1, 4)`):
+  - $x = [-1.5, 0.3, 2.0, -0.7]$, $s = -2.5$
+  - Forward: $y = [3.75, -0.75, -5.0, 1.75]$
+  - Upstream gradient: $g_y = [0.3, -1.1, 0.7, 1.4]$
+  - Backward: $g_x = [-0.75, 2.75, -1.75, -3.5]$
+- **Why it works:** Scaling is linear with derivative $\partial (s x_i) / \partial x_i = s$. Negative $s$ flips the sign of the upstream gradient, and $|s|$ scales its magnitude.
 
 ### `ops::sigmoid`
 
 Element-wise logistic sigmoid. The backward closure captures `out_data = result.data_` to reuse $y = \sigma(x)$.
 
-- **Forward:** $y_i = \sigma(x_i) = \frac{1}{1 + e^{-x_i}}$, with $x, y : S$
+- **Forward:** $y_i = \sigma(x_i) = 1 / (1 + e^{-x_i})$ with shapes $S$ for $x$ and $y$.
 - **Backward:**
-  $$g_{x,i} \mathrel{+}= g_{y,i} \cdot y_i (1 - y_i) \qquad (g_x, g_y, y : S)$$
-- **Worked example:**
-  - $x = [0,\; \ln 3] \approx [0,\; 1.0986]$, shape $(1, 2)$
-  - Forward: $y = [0.5,\; 0.75]$
-  - Local derivatives $y(1 - y)$: $[0.5 \cdot 0.5,\; 0.75 \cdot 0.25] = [0.25,\; 0.1875]$
-  - Upstream gradient: $g_y = [2.0,\; -4.0]$
-  - Backward: $g_x = [2.0 \cdot 0.25,\; -4.0 \cdot 0.1875] = [0.5,\; -0.75]$
-- **Why it works:** Differentiating $(1 + e^{-x})^{-1}$ yields $\frac{e^{-x}}{(1 + e^{-x})^2} = \frac{1}{1 + e^{-x}} \cdot \frac{e^{-x}}{1 + e^{-x}} = y(1 - y)$. Reusing `result.data_` avoids recomputing `std::exp(-x)` in backward. When $|x|$ is large, $y$ saturates near $0$ or $1$, making $y(1 - y) \approx 0$ (vanishing gradient).
+
+```math
+g_{x,i} += g_{y,i} y_i (1 - y_i)
+```
+
+  Tensors $g_x$, $g_y$, and $y$ all have shape $S$.
+
+- **Worked example** (shape `(1, 2)`):
+  - $x = [0, \ln 3] \approx [0, 1.0986]$
+  - Forward: $y = [0.5, 0.75]$
+  - Local derivatives $y(1 - y)$: $[0.25, 0.1875]$
+  - Upstream gradient: $g_y = [2.0, -4.0]$
+  - Backward: $g_x = [0.5, -0.75]$
+- **Why it works:** Differentiating $(1 + e^{-x})^{-1}$ gives:
+
+```math
+\frac{d}{dx} \sigma(x) = \frac{e^{-x}}{(1 + e^{-x})^2} = \frac{1}{1 + e^{-x}} \cdot \frac{e^{-x}}{1 + e^{-x}} = y(1 - y)
+```
+
+  Reusing `result.data_` avoids recomputing `std::exp(-x)` in backward. When $|x|$ is large, $y$ saturates near $0$ or $1$, making $y(1 - y) \approx 0$ (vanishing gradient).
 
 ### `ops::tanh_act`
 
 Element-wise hyperbolic tangent. The backward closure captures `out_data = result.data_` to reuse $y = \tanh(x)$.
 
-- **Forward:** $y_i = \tanh(x_i) = \frac{e^{x_i} - e^{-x_i}}{e^{x_i} + e^{-x_i}}$, with $x, y : S$
+- **Forward:**
+
+```math
+y_i = \tanh(x_i) = \frac{e^{x_i} - e^{-x_i}}{e^{x_i} + e^{-x_i}}
+```
+
+  Both $x$ and $y$ have shape $S$.
+
 - **Backward:**
-  $$g_{x,i} \mathrel{+}= g_{y,i} \cdot (1 - y_i^2) \qquad (g_x, g_y, y : S)$$
-- **Worked example:**
-  - $x = [0,\; \operatorname{artanh}(0.5)] \approx [0,\; 0.5493]$, shape $(1, 2)$
-  - Forward: $y = [0.0,\; 0.5]$
-  - Local derivatives $1 - y^2$: $[1.0,\; 0.75]$
-  - Upstream gradient: $g_y = [1.5,\; -2.0]$
-  - Backward: $g_x = [1.5 \cdot 1.0,\; -2.0 \cdot 0.75] = [1.5,\; -1.5]$
-- **Why it works:** Using $\tanh x = \frac{\sinh x}{\cosh x}$ and the quotient rule, $\frac{d}{dx}\tanh x = \frac{\cosh^2 x - \sinh^2 x}{\cosh^2 x} = 1 - \tanh^2 x = 1 - y^2$. Reusing `result.data_` avoids calling `std::tanh` again during backward.
+
+```math
+g_{x,i} += g_{y,i} (1 - y_i^2)
+```
+
+  Tensors $g_x$, $g_y$, and $y$ all have shape $S$.
+
+- **Worked example** (shape `(1, 2)`):
+  - $x = [0, \mathrm{atanh}(0.5)] \approx [0, 0.5493]$
+  - Forward: $y = [0.0, 0.5]$
+  - Local derivatives $1 - y^2$: $[1.0, 0.75]$
+  - Upstream gradient: $g_y = [1.5, -2.0]$
+  - Backward: $g_x = [1.5, -1.5]$
+- **Why it works:** Writing $\tanh(x) = \sinh(x) / \cosh(x)$ and applying the quotient rule gives:
+
+```math
+\frac{d}{dx} \tanh(x) = \frac{\cosh^2 x - \sinh^2 x}{\cosh^2 x} = 1 - \tanh^2 x = 1 - y^2
+```
+
+  Reusing `result.data_` avoids calling `std::tanh` again during backward.
 
 ### `ops::softmax` (2-D, row-wise)
 
-Applies softmax independently across each row of a 2-D tensor. `Tensor::softmax()` subtracts the row maximum $m_r = \max_k x_{r,k}$ for numerical stability; the backward closure captures `out_data = result.data_` to reuse $y$.
+Applies softmax independently across each row of a 2-D tensor. `Tensor::softmax()` subtracts the row maximum $m_r$ for numerical stability; the backward closure captures `out_data = result.data_` to reuse $y$.
 
-- **Forward** ($x, y : (R, C)$):
-  $$y_{r,j} = \frac{e^{x_{r,j} - m_r}}{\sum_{k=0}^{C-1} e^{x_{r,k} - m_r}}, \qquad m_r = \max_{0 \le k < C} x_{r,k}$$
-- **Backward** ($g_x, g_y, y : (R, C)$, parallelized over rows $r \in [0, R)$):
-  $$\text{dot}_r = \sum_{k=0}^{C-1} g_{y,r,k} \, y_{r,k}, \qquad g_{x,r,j} \mathrel{+}= y_{r,j}\left(g_{y,r,j} - \text{dot}_r\right)$$
-- **Worked example** (one row, $R = 1, C = 3$):
-  - $x = [\ln 0.5,\; \ln 0.3,\; \ln 0.2] \approx [-0.6931,\; -1.2040,\; -1.6094]$
-  - Forward: $y = [0.5,\; 0.3,\; 0.2]$
-  - Upstream gradient: $g_y = [1.0,\; 2.0,\; 0.0]$
+- **Forward** ($x$ and $y$ have shape `(R, C)`):
+
+```math
+y_{r,j} = \frac{e^{x_{r,j} - m_r}}{\sum_{k=0}^{C-1} e^{x_{r,k} - m_r}}, \qquad m_r = \max_{0 \le k < C} x_{r,k}
+```
+
+- **Backward** ($g_x$, $g_y$, and $y$ have shape `(R, C)`, parallelized over rows $r$):
+
+```math
+\text{dot}_r = \sum_{k=0}^{C-1} g_{y,r,k} y_{r,k}, \qquad g_{x,r,j} += y_{r,j} (g_{y,r,j} - \text{dot}_r)
+```
+
+- **Worked example** (one row, `R = 1, C = 3`):
+  - $x = [\ln 0.5, \ln 0.3, \ln 0.2] \approx [-0.6931, -1.2040, -1.6094]$
+  - Forward: $y = [0.5, 0.3, 0.2]$
+  - Upstream gradient: $g_y = [1.0, 2.0, 0.0]$
   - Row dot product: $\text{dot} = 1.0(0.5) + 2.0(0.3) + 0.0(0.2) = 1.1$
   - Backward:
-    - $g_{x,0} = 0.5 \cdot (1.0 - 1.1) = -0.05$
-    - $g_{x,1} = 0.3 \cdot (2.0 - 1.1) = +0.27$
-    - $g_{x,2} = 0.2 \cdot (0.0 - 1.1) = -0.22$
+    - $g_{x,0} = 0.5(1.0 - 1.1) = -0.05$
+    - $g_{x,1} = 0.3(2.0 - 1.1) = +0.27$
+    - $g_{x,2} = 0.2(0.0 - 1.1) = -0.22$
   - Notice $g_{x,0} + g_{x,1} + g_{x,2} = 0$.
-- **Why it works:** Subtracting $m_r$ multiplies numerator and denominator by $e^{-m_r}$, leaving both $y$ and its derivative unchanged. Because the denominator couples all elements in a row, the Jacobian is $\frac{\partial y_{r,k}}{\partial x_{r,j}} = y_{r,k}(\delta_{kj} - y_{r,j})$. Summing over $k$ yields:
-  $$\sum_{k} g_{y,r,k} \, y_{r,k}(\delta_{kj} - y_{r,j}) = y_{r,j}\left(g_{y,r,j} - \sum_k g_{y,r,k} y_{r,k}\right)$$
+- **Why it works:** Subtracting $m_r$ multiplies numerator and denominator by $e^{-m_r}$, leaving both $y$ and its derivative unchanged. Because the denominator couples all elements in a row, the Jacobian is $\partial y_{r,k} / \partial x_{r,j} = y_{r,k}(\delta_{kj} - y_{r,j})$. Summing over $k$ yields:
+
+```math
+\sum_{k} g_{y,r,k} y_{r,k} (\delta_{kj} - y_{r,j}) = y_{r,j} \left(g_{y,r,j} - \sum_k g_{y,r,k} y_{r,k}\right)
+```
+
   which computes the Jacobian-vector product in $O(C)$ per row instead of materializing a $C \times C$ matrix. Because shifting every logit in a row by a constant leaves softmax unchanged, the gradients in each row always sum to $0$ — and uniform upstream weights ($g_{y,r,j} = c$) give identically zero gradient, so gradchecks must use non-uniform weights.
 
 For `ops::matmul` (2-D and batched 3-D), see [`docs/03_matmul.md`](03_matmul.md). For `ops::log_softmax` and `ops::nll_loss`, see [`docs/05_loss.md`](05_loss.md).
