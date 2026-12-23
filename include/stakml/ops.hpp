@@ -206,6 +206,21 @@ inline Tensor mul_scalar(std::shared_ptr<Tensor> x, float scalar) {
     Tensor result = *x * scalar;
     result.op_name_ = "mul_scalar";
     result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, scalar, grad_out]() {
+        // d_x += d_out * scalar
+        // grad_out holds dL/d_result, we push dL/dx into x->grad()
+        size_t n = x->num_elements();
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i)
+            gxp[i] += gop[i] * scalar;
+    };
+
     return result;
 }
 
