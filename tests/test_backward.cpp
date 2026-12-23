@@ -354,6 +354,31 @@ void test_sigmoid_backward_gradcheck() {
     grad_check(x, loss_fn);
 }
 
+// ── tanh_act backward: grad check ─────────────────────────────────────────────
+void test_tanh_act_backward_gradcheck() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 4},
+        std::vector<float>{-1.2f, 0.3f, 0.9f, -0.5f});
+    float w[4] = {0.6f, -1.4f, 0.8f, 1.1f};
+
+    // loss = sum(w * tanh(x)) — non-unit upstream grad checks chain rule
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::tanh_act(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 4; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    // run backward once to get analytic grads
+    Tensor y = ops::tanh_act(x);
+    for (size_t i = 0; i < 4; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
     std::cout << "══════════════════════════════════════════\n";
@@ -375,6 +400,9 @@ int main() {
 
     std::cout << "\n── sigmoid ───────────────────────────────\n";
     RUN_TEST(test_sigmoid_backward_gradcheck);
+
+    std::cout << "\n── tanh_act ──────────────────────────────\n";
+    RUN_TEST(test_tanh_act_backward_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);

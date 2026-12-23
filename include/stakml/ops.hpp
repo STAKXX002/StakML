@@ -208,6 +208,25 @@ inline Tensor tanh_act(std::shared_ptr<Tensor> x) {
     Tensor result = x->tanh_act();
     result.op_name_ = "tanh";
     result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+    auto out_data = result.data_;       // reuse forward output y = tanh(x)
+
+    result.backward_fn_ = [x, grad_out, out_data]() {
+        // d_x += d_out * (1 - y * y)
+        // grad_out holds dL/d_result, we push dL/dx into x->grad()
+        size_t n = x->num_elements();
+        const float* yp  = out_data->data();
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            float y = yp[i];
+            gxp[i] += gop[i] * (1.0f - y * y);
+        }
+    };
+
     return result;
 }
 
