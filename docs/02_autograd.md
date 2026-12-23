@@ -237,6 +237,43 @@ u = k(x + c x^3), \qquad t = \tanh(u), \qquad y = 0.5 x (1 + t)
   - Backward: $g_x \approx [1.0, -1.0830]$
 - **Why it works:** Applying the product rule to $0.5 x (1 + t)$ gives $0.5(1 + t) + 0.5 x (dt / dx)$, where $dt / dx = (1 - t^2)(du / dx)$ from the `tanh` derivative and chain rule. Unlike ReLU, GELU is smooth around $0$ and lets small negative inputs pass a smooth non-zero gradient.
 
+### `ops::layer_norm`
+
+Normalizes each row independently across the last dimension `D` (supports 2-D `(N, D)`, 3-D `(B, T, D)`, and higher ranks; wrapped by `nn::LayerNorm`). Saves normalized values `x_hat_data` and per-row inverse std `inv_std_data` for backward.
+
+- **Forward** (each row $r \in \{0, \dots, R-1\}$ of length $D$, with `gamma` and `beta` of shape `(1, D)`):
+
+```math
+\mu_r = \frac{1}{D} \sum_{j=0}^{D-1} x_{r,j}, \qquad \sigma_r^2 = \frac{1}{D} \sum_{j=0}^{D-1} (x_{r,j} - \mu_r)^2
+```
+
+```math
+\text{inv}_r = \frac{1}{\sqrt{\sigma_r^2 + \varepsilon}}, \qquad \hat{x}_{r,j} = (x_{r,j} - \mu_r)\,\text{inv}_r, \qquad y_{r,j} = \gamma_j \hat{x}_{r,j} + \beta_j
+```
+
+- **Backward** (let $d\hat{x}_{r,j} = g_{y,r,j}\gamma_j$, with `gamma` and `beta` reduced across rows in parallel over `j`, and `x` accumulated in parallel over rows `r`):
+
+```math
+g_{\gamma,j} += \sum_{r=0}^{R-1} g_{y,r,j} \hat{x}_{r,j}, \qquad g_{\beta,j} += \sum_{r=0}^{R-1} g_{y,r,j}
+```
+
+```math
+s_1 = \sum_{k=0}^{D-1} d\hat{x}_{r,k}, \qquad s_2 = \sum_{k=0}^{D-1} d\hat{x}_{r,k}\hat{x}_{r,k}, \qquad g_{x,r,j} += \frac{\text{inv}_r}{D}\left(D\,d\hat{x}_{r,j} - s_1 - \hat{x}_{r,j} s_2\right)
+```
+
+- **Worked example** (one row, `R = 1, D = 2`, $\varepsilon \approx 0$):
+  - $x = [1.0, 3.0]$, $\gamma = [2.0, 1.0]$, $\beta = [0.5, -0.5]$
+  - Forward: $\mu = 2.0$, $\sigma^2 = 1.0$, $\text{inv} = 1.0$, $\hat{x} = [-1.0, 1.0]$, $y = [-1.5, 0.5]$
+  - Upstream gradient: $g_y = [1.0, 3.0]$
+  - Parameter grads: $g_\gamma = [-1.0, 3.0]$, $g_\beta = [1.0, 3.0]$
+  - Input grad: $d\hat{x} = [2.0, 3.0]$, $s_1 = 5.0$, $s_2 = 1.0$, so:
+
+```math
+g_x = \frac{1}{2}\left([4.0, 6.0] - 5.0 - [-1.0, 1.0]\cdot 1.0\right) = [0.0, 0.0]
+```
+
+- **Why it works:** For a 2-element row, shifting both inputs preserves the mean-subtracted difference and scaling both inputs by the same factor cancels with $\sigma$, so $\partial \hat{x} / \partial x = 0$ — the gradient is carried entirely by $\gamma$ and $\beta$. For $D > 2$, subtracting the projections onto the constant vector ($s_1$) and $\hat{x}$ ($s_2$) removes sensitivity to shifts and scales along the last dimension while staying $O(D)$ per row.
+
 ### `ops::softmax` (2-D, row-wise)
 
 Applies softmax independently across each row of a 2-D tensor. `Tensor::softmax()` subtracts the row maximum $m_r$ for numerical stability; the backward closure captures `out_data = result.data_` to reuse $y$.

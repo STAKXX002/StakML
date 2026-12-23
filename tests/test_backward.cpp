@@ -289,6 +289,125 @@ void test_gelu_backward_gradcheck() {
     grad_check(x, loss_fn);
 }
 
+// ── layer_norm: forward, errors, and weighted grad checks ─────────────────────
+void test_layer_norm_forward_and_errors() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 4},
+        std::vector<float>{1, 2, 3, 4,
+                           10, 20, 30, 40});
+    auto gamma = std::make_shared<Tensor>(Tensor::ones({1, 4}));
+    auto beta  = std::make_shared<Tensor>(Tensor::zeros({1, 4}));
+
+    Tensor y = ops::layer_norm(x, gamma, beta);
+    ASSERT(y.shape_ == (std::vector<size_t>{2, 4}));
+    for (size_t r = 0; r < 2; ++r) {
+        float mean = 0.0f;
+        for (size_t j = 0; j < 4; ++j) mean += y.at({r, j});
+        mean /= 4.0f;
+        ASSERT_NEAR(mean, 0.0f, 1e-5f);
+
+        float var = 0.0f;
+        for (size_t j = 0; j < 4; ++j) {
+            float d = y.at({r, j}) - mean;
+            var += d * d;
+        }
+        var /= 4.0f;
+        ASSERT_NEAR(var, 1.0f, 1e-4f);
+    }
+
+    auto expect_throws = [](auto&& fn) {
+        bool threw = false;
+        try { fn(); } catch (const std::runtime_error&) { threw = true; }
+        ASSERT(threw);
+    };
+
+    auto bad_g = std::make_shared<Tensor>(Tensor::ones({1, 3}));
+    expect_throws([&]() { ops::layer_norm(x, bad_g, beta); });
+    expect_throws([&]() { ops::layer_norm(x, gamma, bad_g); });
+    auto x_nc = std::make_shared<Tensor>(x->transpose());
+    expect_throws([&]() { ops::layer_norm(x_nc, gamma, beta); });
+}
+
+void test_layer_norm_backward_gradcheck_2d() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 4},
+        std::vector<float>{0.5f, -1.2f, 0.8f, 1.7f,
+                           -0.4f, 2.1f, -0.9f, 0.3f});
+    auto gamma = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 4},
+        std::vector<float>{1.2f, -0.7f, 0.5f, 1.5f});
+    auto beta = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 4},
+        std::vector<float>{0.1f, -0.3f, 0.4f, -0.2f});
+    std::vector<float> w = {0.4f, -1.1f, 0.7f, 0.3f,
+                            -0.8f, 1.3f, -0.5f, 0.9f};
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::layer_norm(x, gamma, beta);
+        float sum = 0.0f;
+        for (size_t i = 0; i < w.size(); ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ops::layer_norm(x, gamma, beta);
+    for (size_t i = 0; i < w.size(); ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+    grad_check(gamma, loss_fn);
+    grad_check(beta, loss_fn);
+}
+
+void test_layer_norm_backward_gradcheck_3d() {
+    nn::LayerNorm ln(4);
+    ASSERT(ln.parameters().size() == 2u);
+    ASSERT(ln.parameters()[0] == ln.gamma);
+    ASSERT(ln.parameters()[1] == ln.beta);
+
+    ln.gamma->raw_ptr()[0] = 0.8f;
+    ln.gamma->raw_ptr()[1] = -1.1f;
+    ln.gamma->raw_ptr()[2] = 1.4f;
+    ln.gamma->raw_ptr()[3] = 0.6f;
+
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 3, 4},
+        std::vector<float>{
+             0.3f, -0.9f,  1.2f,  0.1f,
+            -1.4f,  0.5f,  0.2f,  1.6f,
+             0.7f,  1.1f, -0.6f, -0.2f,
+            -0.5f,  0.8f, -1.3f,  0.9f,
+             1.5f, -0.3f,  0.4f, -0.8f,
+            -0.2f,  1.0f,  0.6f, -1.1f
+        });
+    std::vector<float> w = {
+         0.5f, -0.9f,  0.4f,  1.1f,
+        -0.7f,  1.2f, -0.3f,  0.6f,
+         0.8f, -0.5f,  1.0f, -0.4f,
+        -1.1f,  0.3f,  0.7f, -0.8f,
+         0.6f,  1.3f, -0.6f,  0.2f,
+        -0.4f,  0.9f, -1.2f,  0.5f
+    };
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ln.forward(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < w.size(); ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ln.forward(x);
+    for (size_t i = 0; i < w.size(); ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+    grad_check(ln.gamma, loss_fn);
+    grad_check(ln.beta, loss_fn);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -686,6 +805,11 @@ int main() {
     std::cout << "\n── gelu ──────────────────────────────────\n";
     RUN_TEST(test_gelu_backward_manual);
     RUN_TEST(test_gelu_backward_gradcheck);
+
+    std::cout << "\n── layer_norm ────────────────────────────\n";
+    RUN_TEST(test_layer_norm_forward_and_errors);
+    RUN_TEST(test_layer_norm_backward_gradcheck_2d);
+    RUN_TEST(test_layer_norm_backward_gradcheck_3d);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);

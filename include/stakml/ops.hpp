@@ -367,6 +367,124 @@ inline Tensor sub(std::shared_ptr<Tensor> a, std::shared_ptr<Tensor> b) {
     return result;
 }
 
+// ── layer_norm ───────────────────────────────────────────────────────────────
+// Normalizes along the last dimension D (supports 2-D {N,D}, 3-D {B,T,D}, etc.).
+//   y = gamma * (x - mean) / sqrt(var + eps) + beta
+inline Tensor layer_norm(std::shared_ptr<Tensor> x,
+                         std::shared_ptr<Tensor> gamma,
+                         std::shared_ptr<Tensor> beta,
+                         float eps = 1e-5f) {
+    if (x->ndim() < 1)
+        throw std::runtime_error("layer_norm: x must have at least 1 dimension");
+    if (!x->is_contiguous() || !gamma->is_contiguous() || !beta->is_contiguous())
+        throw std::runtime_error("layer_norm: inputs must be contiguous");
+
+    size_t D = x->shape_.back();
+    if (D == 0)
+        throw std::runtime_error("layer_norm: last dimension must be > 0");
+    if (gamma->num_elements() != D || beta->num_elements() != D)
+        throw std::runtime_error("layer_norm: gamma and beta must have D elements");
+
+    size_t rows = x->num_elements() / D;
+    Tensor result(x->shape_);
+    auto x_hat_data   = std::make_shared<std::vector<float>>(rows * D);
+    auto inv_std_data = std::make_shared<std::vector<float>>(rows);
+
+    const float* xp = x->raw_ptr();
+    const float* gp = gamma->raw_ptr();
+    const float* bp = beta->raw_ptr();
+    float*       rp = result.raw_ptr();
+    float*       xh = x_hat_data->data();
+    float*       is = inv_std_data->data();
+
+    float inv_D = 1.0f / static_cast<float>(D);
+    #pragma omp parallel for schedule(static)
+    for (size_t r = 0; r < rows; ++r) {
+        const float* x_row  = xp + r * D;
+        float*       r_row  = rp + r * D;
+        float*       xh_row = xh + r * D;
+
+        float mean = 0.0f;
+        for (size_t j = 0; j < D; ++j)
+            mean += x_row[j];
+        mean *= inv_D;
+
+        float var = 0.0f;
+        for (size_t j = 0; j < D; ++j) {
+            float diff = x_row[j] - mean;
+            var += diff * diff;
+        }
+        var *= inv_D;
+
+        float inv_std = 1.0f / std::sqrt(var + eps);
+        is[r] = inv_std;
+
+        for (size_t j = 0; j < D; ++j) {
+            float norm = (x_row[j] - mean) * inv_std;
+            xh_row[j] = norm;
+            r_row[j]  = norm * gp[j] + bp[j];
+        }
+    }
+
+    result.op_name_ = "layer_norm";
+    result.inputs_  = {x, gamma, beta};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, gamma, beta, grad_out, x_hat_data, inv_std_data, rows, D]() {
+        // d_gamma[j] += sum_r d_out[r,j] * x_hat[r,j]
+        // d_beta[j]  += sum_r d_out[r,j]
+        // d_x[r,j]   += (inv_std[r] / D) * (D * d_xhat[r,j] - sum(d_xhat) - x_hat[r,j] * sum(d_xhat * x_hat))
+        const float* gop = grad_out->raw_ptr();
+        const float* gp  = gamma->raw_ptr();
+        const float* xh  = x_hat_data->data();
+        const float* is  = inv_std_data->data();
+        float*       gxp = x->grad().raw_ptr();       // accumulate
+        float*       ggp = gamma->grad().raw_ptr();   // accumulate
+        float*       gbp = beta->grad().raw_ptr();    // accumulate
+
+        // Parallel over columns j (no race on gamma/beta reductions)
+        #pragma omp parallel for schedule(static)
+        for (size_t j = 0; j < D; ++j) {
+            float sg = 0.0f;
+            float sb = 0.0f;
+            for (size_t r = 0; r < rows; ++r) {
+                float go = gop[r * D + j];
+                sg += go * xh[r * D + j];
+                sb += go;
+            }
+            ggp[j] += sg;
+            gbp[j] += sb;
+        }
+
+        // Parallel over rows r (disjoint slices of gxp)
+        float fD = static_cast<float>(D);
+        #pragma omp parallel for schedule(static)
+        for (size_t r = 0; r < rows; ++r) {
+            const float* go_row = gop + r * D;
+            const float* xh_row = xh  + r * D;
+            float*       gx_row = gxp + r * D;
+
+            float s1 = 0.0f;
+            float s2 = 0.0f;
+            for (size_t j = 0; j < D; ++j) {
+                float dxh = go_row[j] * gp[j];
+                s1 += dxh;
+                s2 += dxh * xh_row[j];
+            }
+
+            float scale = is[r] / fD;
+            for (size_t j = 0; j < D; ++j) {
+                float dxh = go_row[j] * gp[j];
+                gx_row[j] += scale * (fD * dxh - s1 - xh_row[j] * s2);
+            }
+        }
+    };
+
+    return result;
+}
+
 // ── embedding ────────────────────────────────────────────────────────────────
 // weight: {V, D} (2-D, contiguous), ids: length B*T in [0, V) → {B, T, D}
 inline Tensor embedding(std::shared_ptr<Tensor> weight,

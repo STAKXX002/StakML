@@ -110,6 +110,39 @@ struct Embedding {
     }
 };
 
+// ── LayerNorm ────────────────────────────────────────────────────────────────
+// Normalizes along the last dimension D (supports 2-D {N,D}, 3-D {B,T,D}, etc.).
+//   y = gamma * (x - mean) / sqrt(var + eps) + beta
+//
+struct LayerNorm : public Module {
+    size_t dim;
+    float  eps;
+
+    std::shared_ptr<Tensor> gamma;
+    std::shared_ptr<Tensor> beta;
+
+    explicit LayerNorm(size_t dim, float eps = 1e-5f) : dim(dim), eps(eps) {
+        gamma = std::make_shared<Tensor>(Tensor::ones({1, dim}));
+        beta  = std::make_shared<Tensor>(Tensor::zeros({1, dim}));
+        gamma->requires_grad_ = true;
+        beta->requires_grad_  = true;
+    }
+
+    Tensor forward(std::shared_ptr<Tensor> x) override {
+        return ops::layer_norm(x, gamma, beta, eps);
+    }
+
+    std::vector<std::shared_ptr<Tensor>> parameters() const override {
+        return {gamma, beta};
+    }
+
+    void print_info() const {
+        std::cout << "LayerNorm(" << dim << ", eps=" << eps << ")"
+                  << "  gamma:" << gamma->shape_str()
+                  << "  beta:" << beta->shape_str() << "\n";
+    }
+};
+
 // ── Activations ──────────────────────────────────────────────────────────────
 struct ReLU : public Module {
     Tensor forward(std::shared_ptr<Tensor> x) override {
