@@ -210,6 +210,79 @@ void test_matmul_backward_gradcheck() {
     grad_check(b, loss_fn_b);
 }
 
+// ── batched 3-D matmul backward: manual check ─────────────────────────────────
+void test_batched_matmul_backward_manual() {
+    auto a = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 2, 3},
+        std::vector<float>{1, 2, 3,
+                           4, 5, 6,
+                           2, 0, 1,
+                           -1, 3, 2});
+    auto b = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 3, 2},
+        std::vector<float>{7, 8,
+                           9, 10,
+                           11, 12,
+                           1, -2,
+                           0, 4,
+                           3, 5});
+    float w[8] = {1.0f, -0.5f, 0.25f, 2.0f,
+                  -1.0f, 0.75f, 1.5f, -0.25f};
+
+    Tensor c = ops::matmul(a, b);
+    ASSERT(c.shape_ == (std::vector<size_t>{2, 2, 2}));
+    for (size_t i = 0; i < 8; ++i)
+        c.grad().raw_ptr()[i] = w[i];
+    c.backward();
+
+    ASSERT(a->grad_ != nullptr);
+    ASSERT(b->grad_ != nullptr);
+    ASSERT(a->grad_->shape_ == (std::vector<size_t>{2, 2, 3}));
+    ASSERT(b->grad_->shape_ == (std::vector<size_t>{2, 3, 2}));
+
+    // Compare each batch slice against independent 2-D backward
+    for (size_t batch = 0; batch < 2; ++batch) {
+        std::vector<float> sa(a->raw_ptr() + batch*6, a->raw_ptr() + (batch+1)*6);
+        std::vector<float> sb(b->raw_ptr() + batch*6, b->raw_ptr() + (batch+1)*6);
+        std::vector<float> sw(w + batch*4, w + (batch+1)*4);
+        Tensor A_s({2, 3}, sa);
+        Tensor B_s({3, 2}, sb);
+        Tensor dC_s({2, 2}, sw);
+        Tensor dA_ref = dC_s.matmul_A_BT(B_s);
+        Tensor dB_ref = A_s.matmul_AT_B(dC_s);
+        for (size_t i = 0; i < 6; ++i) {
+            ASSERT_NEAR(a->grad_->raw_ptr()[batch*6 + i], dA_ref.raw_ptr()[i], 1e-4f);
+            ASSERT_NEAR(b->grad_->raw_ptr()[batch*6 + i], dB_ref.raw_ptr()[i], 1e-4f);
+        }
+    }
+}
+
+// ── batched 3-D matmul backward: grad check ───────────────────────────────────
+void test_batched_matmul_backward_gradcheck() {
+    auto a = std::make_shared<Tensor>(Tensor::randn({2, 3, 4}));
+    auto b = std::make_shared<Tensor>(Tensor::randn({2, 4, 2}));
+    std::vector<float> w = {0.3f, -1.1f, 0.7f, 0.2f, -0.5f, 1.4f,
+                            -0.8f, 0.6f, 1.2f, -0.4f, 0.9f, -1.3f};
+
+    // loss = sum(w * (a @ b)) — non-uniform weights across both batches
+    auto loss_fn = [&]() -> float {
+        Tensor c = a->matmul(*b);
+        float sum = 0.0f;
+        for (size_t i = 0; i < w.size(); ++i)
+            sum += c.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    // run backward once to get analytic grads
+    Tensor c = ops::matmul(a, b);
+    for (size_t i = 0; i < w.size(); ++i)
+        c.grad().raw_ptr()[i] = w[i];
+    c.backward();
+
+    grad_check(a, loss_fn);
+    grad_check(b, loss_fn);
+}
+
 // ── Linear backward: grad check on W and b ────────────────────────────────────
 // This is the real integration test — backward through add_bias(matmul(x,W), b)
 void test_linear_backward_gradcheck() {
@@ -440,6 +513,8 @@ int main() {
     std::cout << "\n── matmul ────────────────────────────────\n";
     RUN_TEST(test_matmul_backward_manual);
     RUN_TEST(test_matmul_backward_gradcheck);
+    RUN_TEST(test_batched_matmul_backward_manual);
+    RUN_TEST(test_batched_matmul_backward_gradcheck);
 
     std::cout << "\n── Linear (integration) ──────────────────\n";
     RUN_TEST(test_linear_backward_gradcheck);

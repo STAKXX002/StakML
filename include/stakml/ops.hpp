@@ -25,7 +25,8 @@
 namespace stakml::ops {
 
 // ── matmul ───────────────────────────────────────────────────────────────────
-// (M×K) @ (K×N) → (M×N)
+// 2-D: (M×K) @ (K×N) → (M×N)
+// 3-D: (B×M×K) @ (B×K×N) → (B×M×N)  (batched, matching B, contiguous inputs)
 inline Tensor matmul(std::shared_ptr<Tensor> a, std::shared_ptr<Tensor> b) {
     Tensor result = a->matmul(*b);
     result.op_name_ = "matmul";
@@ -35,14 +36,14 @@ inline Tensor matmul(std::shared_ptr<Tensor> a, std::shared_ptr<Tensor> b) {
     auto grad_out = result.grad_;
 
     result.backward_fn_ = [a, b, grad_out]() {
-        // dC shape: {M, N}
+        // dC shape: {M, N} (2-D) or {B, M, N} (3-D)
         // dA = dC @ B.T  — use matmul_A_BT: no copy of B
         // dB = A.T @ dC  — use matmul_AT_B: no copy of A
 
         const Tensor& dC = *grad_out;
 
-        Tensor dA = dC.matmul_A_BT(*b);   // dC:{M,N}, b:{K,N} → dA:{M,K}
-        Tensor dB = a->matmul_AT_B(dC);   // a:{M,K}, dC:{M,N} → dB:{K,N}
+        Tensor dA = dC.matmul_A_BT(*b);   // dC:{(B,)M,N}, b:{(B,)K,N} → dA:{(B,)M,K}
+        Tensor dB = a->matmul_AT_B(dC);   // a:{(B,)M,K}, dC:{(B,)M,N} → dB:{(B,)K,N}
 
         // accumulate into inputs' grads
         size_t nA = a->num_elements();

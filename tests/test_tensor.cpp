@@ -135,6 +135,113 @@ TEST(test_matmul_shape_mismatch) {
     EXPECT_THROW(a.matmul(b));
 }
 
+TEST(test_matmul_batched_3d) {
+    // Small batch (B=2, typically < omp_get_max_threads(): parallelizes inside each matmul)
+    std::vector<float> a0 = {1,2,3, 4,5,6};
+    std::vector<float> a1 = {2,0,1, -1,3,2};
+    std::vector<float> b0 = {7,8, 9,10, 11,12};
+    std::vector<float> b1 = {1,-2, 0,4, 3,5};
+
+    Tensor A({2,2,3}, {1,2,3, 4,5,6,
+                       2,0,1, -1,3,2});
+    Tensor B({2,3,2}, {7,8, 9,10, 11,12,
+                       1,-2, 0,4, 3,5});
+
+    Tensor C = A.matmul(B);
+    EXPECT_EQ(C.size(0), 2u);
+    EXPECT_EQ(C.size(1), 2u);
+    EXPECT_EQ(C.size(2), 2u);
+
+    Tensor c0_ref = Tensor({2,3}, a0).matmul(Tensor({3,2}, b0));
+    Tensor c1_ref = Tensor({2,3}, a1).matmul(Tensor({3,2}, b1));
+    for (size_t i = 0; i < 2; ++i)
+        for (size_t j = 0; j < 2; ++j) {
+            EXPECT_NEAR(C.at({0,i,j}), c0_ref.at({i,j}), 1e-4f);
+            EXPECT_NEAR(C.at({1,i,j}), c1_ref.at({i,j}), 1e-4f);
+        }
+
+    // Also verify 3-D transposed helpers against per-slice 2-D calls
+    Tensor B_bt({2,2,3}, {1,2,3, 4,5,6,
+                          -1,0,2, 3,1,-2});
+    Tensor abt = A.matmul_A_BT(B_bt);
+    EXPECT_EQ(abt.size(0), 2u);
+    EXPECT_EQ(abt.size(1), 2u);
+    EXPECT_EQ(abt.size(2), 2u);
+    Tensor abt0 = Tensor({2,3}, a0).matmul_A_BT(Tensor({2,3}, {1,2,3, 4,5,6}));
+    Tensor abt1 = Tensor({2,3}, a1).matmul_A_BT(Tensor({2,3}, {-1,0,2, 3,1,-2}));
+    for (size_t i = 0; i < 2; ++i)
+        for (size_t j = 0; j < 2; ++j) {
+            EXPECT_NEAR(abt.at({0,i,j}), abt0.at({i,j}), 1e-4f);
+            EXPECT_NEAR(abt.at({1,i,j}), abt1.at({i,j}), 1e-4f);
+        }
+
+    Tensor B_at({2,2,2}, {1,2, 3,4,
+                          5,-1, 0,2});
+    Tensor atb = A.matmul_AT_B(B_at);
+    EXPECT_EQ(atb.size(0), 2u);
+    EXPECT_EQ(atb.size(1), 3u);
+    EXPECT_EQ(atb.size(2), 2u);
+    Tensor atb0 = Tensor({2,3}, a0).matmul_AT_B(Tensor({2,2}, {1,2, 3,4}));
+    Tensor atb1 = Tensor({2,3}, a1).matmul_AT_B(Tensor({2,2}, {5,-1, 0,2}));
+    for (size_t k = 0; k < 3; ++k)
+        for (size_t j = 0; j < 2; ++j) {
+            EXPECT_NEAR(atb.at({0,k,j}), atb0.at({k,j}), 1e-4f);
+            EXPECT_NEAR(atb.at({1,k,j}), atb1.at({k,j}), 1e-4f);
+        }
+
+    // Large batch (B >= omp_get_max_threads(): parallelizes across batches)
+    size_t big_B = static_cast<size_t>(omp_get_max_threads()) + 1;
+    Tensor Abig({big_B, 2, 3});
+    Tensor Bbig({big_B, 3, 2});
+    for (size_t b = 0; b < big_B; ++b) {
+        for (size_t i = 0; i < 6; ++i) {
+            Abig.raw_ptr()[b*6 + i] = static_cast<float>(b + 1) * 0.5f + static_cast<float>(i);
+            Bbig.raw_ptr()[b*6 + i] = static_cast<float>(b + 1) * -0.25f + static_cast<float>(i) * 0.5f;
+        }
+    }
+    Tensor Cbig = Abig.matmul(Bbig);
+    EXPECT_EQ(Cbig.size(0), big_B);
+    EXPECT_EQ(Cbig.size(1), 2u);
+    EXPECT_EQ(Cbig.size(2), 2u);
+    for (size_t b = 0; b < big_B; ++b) {
+        std::vector<float> sa(Abig.raw_ptr() + b*6, Abig.raw_ptr() + (b+1)*6);
+        std::vector<float> sb(Bbig.raw_ptr() + b*6, Bbig.raw_ptr() + (b+1)*6);
+        Tensor ref = Tensor({2,3}, sa).matmul(Tensor({3,2}, sb));
+        for (size_t i = 0; i < 2; ++i)
+            for (size_t j = 0; j < 2; ++j)
+                EXPECT_NEAR(Cbig.at({b,i,j}), ref.at({i,j}), 1e-4f);
+    }
+}
+
+TEST(test_matmul_batched_errors) {
+    // Batch mismatch
+    EXPECT_THROW(Tensor({2,2,3}).matmul(Tensor({3,3,2})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul_A_BT(Tensor({3,2,3})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul_AT_B(Tensor({3,2,2})));
+
+    // Inner / outer dimension mismatch
+    EXPECT_THROW(Tensor({2,2,3}).matmul(Tensor({2,4,2})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul_A_BT(Tensor({2,2,4})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul_AT_B(Tensor({2,4,2})));
+
+    // Mixed ranks
+    EXPECT_THROW(Tensor({2,3}).matmul(Tensor({2,3,2})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul(Tensor({3,2})));
+    EXPECT_THROW(Tensor({2,3}).matmul_A_BT(Tensor({2,2,3})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul_AT_B(Tensor({2,2})));
+
+    // Non-contiguous 3-D inputs must throw
+    Tensor nc({2,3,2});
+    std::swap(nc.shape_[1], nc.shape_[2]);
+    std::swap(nc.strides_[1], nc.strides_[2]); // shape {2,2,3}, strides {6,1,2}
+    EXPECT_THROW(nc.matmul(Tensor({2,3,2})));
+    EXPECT_THROW(Tensor({2,2,2}).matmul(nc));
+    EXPECT_THROW(nc.matmul_A_BT(Tensor({2,2,3})));
+    EXPECT_THROW(Tensor({2,2,3}).matmul_A_BT(nc));
+    EXPECT_THROW(nc.matmul_AT_B(Tensor({2,2,2})));
+    EXPECT_THROW(Tensor({2,2,2}).matmul_AT_B(nc));
+}
+
 TEST(test_relu) {
     Tensor t({1,5}, {-2, -0.5f, 0, 1, 3});
     Tensor r = t.relu();

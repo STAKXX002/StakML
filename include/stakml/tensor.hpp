@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <unordered_set>
 #include <algorithm>
+#include <omp.h>
 #include "grad_utils.hpp"
 
 // ── CUDA backend (opt-in) ─────────────────────────────────────────────────────
@@ -287,19 +288,51 @@ public:
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Matrix multiply  (2-D only for now)
+    // ── Matrix multiply (2-D and batched 3-D) ─────────────────────────────────
     //
     // CONCEPT: C[i][j] = sum_k( A[i][k] * B[k][j] )
-    // Shape rule: (M×K) @ (K×N) → (M×N)
+    // Shape rule:
+    //   2-D: (M×K) @ (K×N) → (M×N)
+    //   3-D: (B×M×K) @ (B×K×N) → (B×M×N)  (contiguous inputs, matching B)
     //
     // Two backends selected at compile time via #ifdef STAKML_CUDA:
-    //   CPU: blocked OpenMP loop (your existing code, untouched)
-    //   GPU: cuBLAS SGEMM via cuda_matmul.cuh
+    //   CPU: blocked OpenMP loop (2-D and batched 3-D)
+    //   GPU: cuBLAS SGEMM via cuda_matmul.cuh (2-D)
     // ─────────────────────────────────────────────────────────────────────────
 
     Tensor matmul(const Tensor& other) const {
+        if (ndim() == 3 && other.ndim() == 3) {
+            if (!is_contiguous() || !other.is_contiguous())
+                throw std::runtime_error("matmul: 3-D inputs must be contiguous");
+            if (shape_[0] != other.shape_[0])
+                throw std::runtime_error("matmul: batch dimensions must match");
+            if (shape_[2] != other.shape_[1])
+                throw std::runtime_error("matmul: inner dimensions must match");
+
+            size_t B = shape_[0], M = shape_[1], K = shape_[2], N = other.shape_[2];
+            Tensor result({B, M, N}, 0.0f);
+
+            const float* A = raw_ptr();
+            const float* B_ptr = other.raw_ptr();
+            float* C = result.raw_ptr();
+            size_t strideA = M * K, strideB = K * N, strideC = M * N;
+
+            size_t num_threads = static_cast<size_t>(omp_get_max_threads());
+            if (B >= num_threads) {
+                #pragma omp parallel for schedule(static)
+                for (size_t b = 0; b < B; ++b)
+                    matmul_2d_cpu(A + b*strideA, B_ptr + b*strideB, C + b*strideC,
+                                  M, K, N, /*parallel=*/false);
+            } else {
+                for (size_t b = 0; b < B; ++b)
+                    matmul_2d_cpu(A + b*strideA, B_ptr + b*strideB, C + b*strideC,
+                                  M, K, N, /*parallel=*/true);
+            }
+            return result;
+        }
+
         if (ndim() != 2 || other.ndim() != 2)
-            throw std::runtime_error("matmul: both tensors must be 2-D");
+            throw std::runtime_error("matmul: both tensors must be 2-D or both 3-D");
         if (shape_[1] != other.shape_[0])
             throw std::runtime_error("matmul: inner dimensions must match");
 
@@ -313,31 +346,7 @@ public:
         static stakml::vulkan::VulkanMatmul vk_matmul(vk_ctx);
         vk_matmul.run(raw_ptr(), other.raw_ptr(), result.raw_ptr(), M, K, N);
 #else
-        const float* A = raw_ptr();
-        const float* B = other.raw_ptr();
-        float* C = result.raw_ptr();
-
-        const size_t BLOCK = 64;
-
-        #pragma omp parallel for schedule(static) collapse(2)
-        for (size_t i = 0; i < M; i += BLOCK) {
-            for (size_t j = 0; j < N; j += BLOCK) {
-                for (size_t k = 0; k < K; k += BLOCK) {
-                    size_t i_end = std::min(i + BLOCK, M);
-                    size_t j_end = std::min(j + BLOCK, N);
-                    size_t k_end = std::min(k + BLOCK, K);
-                    for (size_t ii = i; ii < i_end; ++ii) {
-                        for (size_t kk = k; kk < k_end; ++kk) {
-                            float a_ik = A[ii*K + kk];
-                            #pragma omp simd
-                            for (size_t jj = j; jj < j_end; ++jj) {
-                                C[ii*N + jj] += a_ik * B[kk*N + jj];
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        matmul_2d_cpu(raw_ptr(), other.raw_ptr(), result.raw_ptr(), M, K, N, /*parallel=*/true);
 #endif
         return result;
     }
@@ -345,13 +354,44 @@ public:
     // ── Transposed matmul helpers (used in autograd) ──────────────────────────
     //
     // matmul_A_BT: this @ B.T
-    //   this: {M,K},  B: {N,K}  →  result: {M,N}
+    //   2-D: this:{M,K},   B:{N,K}   → result:{M,N}
+    //   3-D: this:{B,M,K}, B:{B,N,K} → result:{B,M,N}
     //
     // Used in backward: dA = dC @ W.T   where dC:{batch,out}, W:{in,out}
     //
     Tensor matmul_A_BT(const Tensor& B) const {
+        if (ndim() == 3 && B.ndim() == 3) {
+            if (!is_contiguous() || !B.is_contiguous())
+                throw std::runtime_error("matmul_A_BT: 3-D inputs must be contiguous");
+            if (shape_[0] != B.shape_[0])
+                throw std::runtime_error("matmul_A_BT: batch dimensions must match");
+            if (shape_[2] != B.shape_[2])
+                throw std::runtime_error("matmul_A_BT: inner dims must match (K)");
+
+            size_t batch = shape_[0], M = shape_[1], K = shape_[2], N = B.shape_[1];
+            Tensor result({batch, M, N}, 0.0f);
+
+            const float* a = raw_ptr();
+            const float* b_ptr = B.raw_ptr();
+            float* c = result.raw_ptr();
+            size_t strideA = M * K, strideB = N * K, strideC = M * N;
+
+            size_t num_threads = static_cast<size_t>(omp_get_max_threads());
+            if (batch >= num_threads) {
+                #pragma omp parallel for schedule(static)
+                for (size_t b = 0; b < batch; ++b)
+                    matmul_A_BT_2d_cpu(a + b*strideA, b_ptr + b*strideB, c + b*strideC,
+                                       M, K, N, /*parallel=*/false);
+            } else {
+                for (size_t b = 0; b < batch; ++b)
+                    matmul_A_BT_2d_cpu(a + b*strideA, b_ptr + b*strideB, c + b*strideC,
+                                       M, K, N, /*parallel=*/true);
+            }
+            return result;
+        }
+
         if (ndim() != 2 || B.ndim() != 2)
-            throw std::runtime_error("matmul_A_BT: both tensors must be 2-D");
+            throw std::runtime_error("matmul_A_BT: both tensors must be 2-D or both 3-D");
         if (shape_[1] != B.shape_[1])
             throw std::runtime_error("matmul_A_BT: inner dims must match (K)");
 
@@ -361,43 +401,50 @@ public:
 #ifdef STAKML_CUDA
         cublas_matmul_A_BT(raw_ptr(), B.raw_ptr(), result.raw_ptr(), M, K, N);
 #else
-        const float* a = raw_ptr();
-        const float* b = B.raw_ptr();
-        float* c = result.raw_ptr();
-
-        const size_t BLOCK = 64;
-
-        #pragma omp parallel for schedule(static) collapse(2)
-        for (size_t i = 0; i < M; i += BLOCK) {
-            for (size_t j = 0; j < N; j += BLOCK) {
-                for (size_t k = 0; k < K; k += BLOCK) {
-                    size_t i_end = std::min(i + BLOCK, M);
-                    size_t j_end = std::min(j + BLOCK, N);
-                    size_t k_end = std::min(k + BLOCK, K);
-                    for (size_t ii = i; ii < i_end; ++ii) {
-                        for (size_t kk = k; kk < k_end; ++kk) {
-                            float a_ik = a[ii*K + kk];
-                            #pragma omp simd
-                            for (size_t jj = j; jj < j_end; ++jj) {
-                                c[ii*N + jj] += a_ik * b[jj*K + kk];
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        matmul_A_BT_2d_cpu(raw_ptr(), B.raw_ptr(), result.raw_ptr(), M, K, N, /*parallel=*/true);
 #endif
         return result;
     }
 
     // matmul_AT_B: this.T @ B
-    //   this: {M,K},  B: {M,N}  →  result: {K,N}
+    //   2-D: this:{M,K},   B:{M,N}   → result:{K,N}
+    //   3-D: this:{B,M,K}, B:{B,M,N} → result:{B,K,N}
     //
     // Used in backward: dW = X.T @ dC   where X:{batch,in}, dC:{batch,out}
     //
     Tensor matmul_AT_B(const Tensor& B) const {
+        if (ndim() == 3 && B.ndim() == 3) {
+            if (!is_contiguous() || !B.is_contiguous())
+                throw std::runtime_error("matmul_AT_B: 3-D inputs must be contiguous");
+            if (shape_[0] != B.shape_[0])
+                throw std::runtime_error("matmul_AT_B: batch dimensions must match");
+            if (shape_[1] != B.shape_[1])
+                throw std::runtime_error("matmul_AT_B: outer dimensions must match (M)");
+
+            size_t batch = shape_[0], M = shape_[1], K = shape_[2], N = B.shape_[2];
+            Tensor result({batch, K, N}, 0.0f);
+
+            const float* a = raw_ptr();
+            const float* b_ptr = B.raw_ptr();
+            float* c = result.raw_ptr();
+            size_t strideA = M * K, strideB = M * N, strideC = K * N;
+
+            size_t num_threads = static_cast<size_t>(omp_get_max_threads());
+            if (batch >= num_threads) {
+                #pragma omp parallel for schedule(static)
+                for (size_t b = 0; b < batch; ++b)
+                    matmul_AT_B_2d_cpu(a + b*strideA, b_ptr + b*strideB, c + b*strideC,
+                                       M, K, N, /*parallel=*/false);
+            } else {
+                for (size_t b = 0; b < batch; ++b)
+                    matmul_AT_B_2d_cpu(a + b*strideA, b_ptr + b*strideB, c + b*strideC,
+                                       M, K, N, /*parallel=*/true);
+            }
+            return result;
+        }
+
         if (ndim() != 2 || B.ndim() != 2)
-            throw std::runtime_error("matmul_AT_B: both tensors must be 2-D");
+            throw std::runtime_error("matmul_AT_B: both tensors must be 2-D or both 3-D");
         if (shape_[0] != B.shape_[0])
             throw std::runtime_error("matmul_AT_B: outer dimensions must match (M)");
 
@@ -407,31 +454,7 @@ public:
 #ifdef STAKML_CUDA
         cublas_matmul_AT_B(raw_ptr(), B.raw_ptr(), result.raw_ptr(), M, K, N);
 #else
-        const float* a = raw_ptr();
-        const float* b = B.raw_ptr();
-        float*       c = result.raw_ptr();
-
-        const size_t BLOCK = 64;
-
-        #pragma omp parallel for schedule(static) collapse(2)
-        for (size_t k = 0; k < K; k += BLOCK) {
-            for (size_t n = 0; n < N; n += BLOCK) {
-                for (size_t m = 0; m < M; m += BLOCK) {
-                    size_t k_end = std::min(k + BLOCK, K);
-                    size_t n_end = std::min(n + BLOCK, N);
-                    size_t m_end = std::min(m + BLOCK, M);
-                    for (size_t mm = m; mm < m_end; ++mm) {
-                        for (size_t kk = k; kk < k_end; ++kk) {
-                            float a_mk = a[mm*K + kk];
-                            #pragma omp simd
-                            for (size_t nn = n; nn < n_end; ++nn) {
-                                c[kk*N + nn] += a_mk * b[mm*N + nn];
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        matmul_AT_B_2d_cpu(raw_ptr(), B.raw_ptr(), result.raw_ptr(), M, K, N, /*parallel=*/true);
 #endif
         return result;
     }
@@ -707,6 +730,87 @@ private:
     // ─────────────────────────────────────────────────────────────────────────
     // Internal helpers
     // ─────────────────────────────────────────────────────────────────────────
+
+    // Blocked 2-D CPU matmul kernels (shared by 2-D and batched 3-D).
+    // When parallel is false (e.g. outer batch loop is already parallelized),
+    // the outer OpenMP team is skipped to avoid nested parallelism overhead.
+    static void matmul_2d_cpu(
+        const float* A, const float* B, float* C,
+        size_t M, size_t K, size_t N, bool parallel)
+    {
+        const size_t BLOCK = 64;
+        #pragma omp parallel for schedule(static) collapse(2) if(parallel)
+        for (size_t i = 0; i < M; i += BLOCK) {
+            for (size_t j = 0; j < N; j += BLOCK) {
+                for (size_t k = 0; k < K; k += BLOCK) {
+                    size_t i_end = std::min(i + BLOCK, M);
+                    size_t j_end = std::min(j + BLOCK, N);
+                    size_t k_end = std::min(k + BLOCK, K);
+                    for (size_t ii = i; ii < i_end; ++ii) {
+                        for (size_t kk = k; kk < k_end; ++kk) {
+                            float a_ik = A[ii*K + kk];
+                            #pragma omp simd
+                            for (size_t jj = j; jj < j_end; ++jj) {
+                                C[ii*N + jj] += a_ik * B[kk*N + jj];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static void matmul_A_BT_2d_cpu(
+        const float* a, const float* b, float* c,
+        size_t M, size_t K, size_t N, bool parallel)
+    {
+        const size_t BLOCK = 64;
+        #pragma omp parallel for schedule(static) collapse(2) if(parallel)
+        for (size_t i = 0; i < M; i += BLOCK) {
+            for (size_t j = 0; j < N; j += BLOCK) {
+                for (size_t k = 0; k < K; k += BLOCK) {
+                    size_t i_end = std::min(i + BLOCK, M);
+                    size_t j_end = std::min(j + BLOCK, N);
+                    size_t k_end = std::min(k + BLOCK, K);
+                    for (size_t ii = i; ii < i_end; ++ii) {
+                        for (size_t kk = k; kk < k_end; ++kk) {
+                            float a_ik = a[ii*K + kk];
+                            #pragma omp simd
+                            for (size_t jj = j; jj < j_end; ++jj) {
+                                c[ii*N + jj] += a_ik * b[jj*K + kk];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static void matmul_AT_B_2d_cpu(
+        const float* a, const float* b, float* c,
+        size_t M, size_t K, size_t N, bool parallel)
+    {
+        const size_t BLOCK = 64;
+        #pragma omp parallel for schedule(static) collapse(2) if(parallel)
+        for (size_t k = 0; k < K; k += BLOCK) {
+            for (size_t n = 0; n < N; n += BLOCK) {
+                for (size_t m = 0; m < M; m += BLOCK) {
+                    size_t k_end = std::min(k + BLOCK, K);
+                    size_t n_end = std::min(n + BLOCK, N);
+                    size_t m_end = std::min(m + BLOCK, M);
+                    for (size_t mm = m; mm < m_end; ++mm) {
+                        for (size_t kk = k; kk < k_end; ++kk) {
+                            float a_mk = a[mm*K + kk];
+                            #pragma omp simd
+                            for (size_t nn = n; nn < n_end; ++nn) {
+                                c[kk*N + nn] += a_mk * b[mm*N + nn];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     static std::vector<size_t> compute_strides(const std::vector<size_t>& shape) {
         if (shape.empty()) return {};
