@@ -274,6 +274,35 @@ void test_add_backward_gradcheck() {
     grad_check(b, loss_fn);
 }
 
+// ── sub backward: grad check ──────────────────────────────────────────────────
+void test_sub_backward_gradcheck() {
+    auto a = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 3},
+        std::vector<float>{0.5f, -0.3f, 1.2f});
+    auto b = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 3},
+        std::vector<float>{-0.7f, 0.2f, 0.9f});
+    float w[3] = {0.4f, -1.2f, 0.8f};
+
+    // loss = sum(w * (a - b)) — non-unit upstream grad checks pass-through and negation
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::sub(a, b);
+        float s = 0.0f;
+        for (size_t i = 0; i < 3; ++i)
+            s += y.raw_ptr()[i] * w[i];
+        return s;
+    };
+
+    // run backward once to get analytic grads
+    Tensor y = ops::sub(a, b);
+    for (size_t i = 0; i < 3; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(a, loss_fn);
+    grad_check(b, loss_fn);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
     std::cout << "══════════════════════════════════════════\n";
@@ -286,6 +315,9 @@ int main() {
 
     std::cout << "\n── add ───────────────────────────────────\n";
     RUN_TEST(test_add_backward_gradcheck);
+
+    std::cout << "\n── sub ───────────────────────────────────\n";
+    RUN_TEST(test_sub_backward_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
