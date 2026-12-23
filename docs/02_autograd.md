@@ -209,6 +209,34 @@ g_{x,i} += g_{y,i} (1 - y_i^2)
 
   Reusing `result.data_` avoids calling `std::tanh` again during backward.
 
+### `ops::gelu`
+
+Element-wise Gaussian Error Linear Unit using the standard `tanh` approximation (also wrapped by `nn::GELU`).
+
+- **Forward** (with $k = \sqrt{2 / \pi} \approx 0.7979$ and $c = 0.044715$):
+
+```math
+u = k(x + c x^3), \qquad t = \tanh(u), \qquad y = 0.5 x (1 + t)
+```
+
+  Both $x$ and $y$ have shape $S$.
+
+- **Backward:**
+
+```math
+\frac{du}{dx} = k(1 + 3 c x^2), \qquad g_{x,i} += g_{y,i} \left(0.5(1 + t_i) + 0.5 x_i (1 - t_i^2) \frac{du_i}{dx_i}\right)
+```
+
+  Tensors $g_x$ and $g_y$ have shape $S$.
+
+- **Worked example** (from `test_gelu_backward_manual`, shape `(1, 2)`):
+  - $x = [0.0, 1.0]$
+  - Forward: $y \approx [0.0, 0.8412]$
+  - Local derivatives: $[0.5, 1.0830]$
+  - Upstream gradient: $g_y = [2.0, -1.0]$
+  - Backward: $g_x \approx [1.0, -1.0830]$
+- **Why it works:** Applying the product rule to $0.5 x (1 + t)$ gives $0.5(1 + t) + 0.5 x (dt / dx)$, where $dt / dx = (1 - t^2)(du / dx)$ from the `tanh` derivative and chain rule. Unlike ReLU, GELU is smooth around $0$ and lets small negative inputs pass a smooth non-zero gradient.
+
 ### `ops::softmax` (2-D, row-wise)
 
 Applies softmax independently across each row of a 2-D tensor. `Tensor::softmax()` subtracts the row maximum $m_r$ for numerical stability; the backward closure captures `out_data = result.data_` to reuse $y$.

@@ -177,6 +177,55 @@ inline Tensor relu(std::shared_ptr<Tensor> x) {
     return result;
 }
 
+// ── gelu ─────────────────────────────────────────────────────────────────────
+// Gaussian Error Linear Unit (tanh approximation, GPT-2 / PyTorch "tanh"):
+//   y = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+inline Tensor gelu(std::shared_ptr<Tensor> x) {
+    constexpr float kSqrt2OverPi = 0.7978845608028654f; // sqrt(2 / pi)
+    constexpr float kCubicCoeff  = 0.044715f;
+
+    Tensor result(x->shape_);
+    size_t n = x->num_elements();
+    const float* xp = x->raw_ptr();
+    float*       rp = result.raw_ptr();
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        float v = xp[i];
+        float u = kSqrt2OverPi * (v + kCubicCoeff * v * v * v);
+        rp[i] = 0.5f * v * (1.0f + std::tanh(u));
+    }
+
+    result.op_name_ = "gelu";
+    result.inputs_  = {x};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [x, grad_out]() {
+        // d_x += d_out * (0.5*(1 + t) + 0.5*x*(1 - t^2)*k*(1 + 3*c*x^2))
+        // grad_out holds dL/d_result, we push dL/dx into x->grad()
+        constexpr float kSqrt2OverPi = 0.7978845608028654f;
+        constexpr float kCubicCoeff  = 0.044715f;
+
+        size_t n = x->num_elements();
+        const float* xp  = x->raw_ptr();
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            float v  = xp[i];
+            float v2 = v * v;
+            float u  = kSqrt2OverPi * (v + kCubicCoeff * v2 * v);
+            float t  = std::tanh(u);
+            float du = kSqrt2OverPi * (1.0f + 3.0f * kCubicCoeff * v2);
+            float dy = 0.5f * (1.0f + t) + 0.5f * v * (1.0f - t * t) * du;
+            gxp[i] += gop[i] * dy;
+        }
+    };
+
+    return result;
+}
+
 // ── sigmoid ──────────────────────────────────────────────────────────────────
 inline Tensor sigmoid(std::shared_ptr<Tensor> x) {
     Tensor result = x->sigmoid();

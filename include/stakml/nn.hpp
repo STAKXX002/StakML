@@ -123,6 +123,12 @@ struct Sigmoid : public Module {
     }
 };
 
+struct GELU : public Module {
+    Tensor forward(std::shared_ptr<Tensor> x) override {
+        return ops::gelu(x);
+    }
+};
+
 // ── Dropout ──────────────────────────────────────────────────────────────────
 // Inverted dropout: during training, randomly zeros activations with
 // probability p, and scales survivors by 1/(1-p) so the expected

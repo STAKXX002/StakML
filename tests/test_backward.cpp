@@ -244,6 +244,51 @@ void test_embedding_layer_integration() {
         ASSERT_NEAR(emb.W->grad_->at({3, d}), 0.0f, 1e-6f);
 }
 
+// ── gelu backward: manual + grad check ────────────────────────────────────────
+void test_gelu_backward_manual() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{1, 2},
+        std::vector<float>{0.0f, 1.0f});
+    float w[2] = {2.0f, -1.0f};
+
+    nn::GELU gelu_layer;
+    Tensor y = gelu_layer.forward(x);
+    ASSERT_NEAR(y.raw_ptr()[0], 0.0f, 1e-5f);
+    ASSERT_NEAR(y.raw_ptr()[1], 0.841192f, 1e-4f);
+
+    for (size_t i = 0; i < 2; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    ASSERT_NEAR(x->grad_->raw_ptr()[0], 1.0f, 1e-5f);        // 2.0 * 0.5
+    ASSERT_NEAR(x->grad_->raw_ptr()[1], -1.082964f, 1e-4f);  // -1.0 * 1.082964
+}
+
+void test_gelu_backward_gradcheck() {
+    auto x = std::make_shared<Tensor>(
+        std::vector<size_t>{2, 3},
+        std::vector<float>{-2.0f, -0.5f, 0.0f,
+                           0.4f, 1.1f, 2.0f});
+    float w[6] = {0.7f, -1.2f, 0.5f,
+                  1.4f, -0.8f, 0.3f};
+
+    // loss = sum(w * gelu(x)) — non-uniform upstream weights
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::gelu(x);
+        float sum = 0.0f;
+        for (size_t i = 0; i < 6; ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ops::gelu(x);
+    for (size_t i = 0; i < 6; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(x, loss_fn);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -637,6 +682,10 @@ int main() {
     RUN_TEST(test_embedding_backward_repeated_ids_manual);
     RUN_TEST(test_embedding_backward_gradcheck);
     RUN_TEST(test_embedding_layer_integration);
+
+    std::cout << "\n── gelu ──────────────────────────────────\n";
+    RUN_TEST(test_gelu_backward_manual);
+    RUN_TEST(test_gelu_backward_gradcheck);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
