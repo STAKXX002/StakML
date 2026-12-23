@@ -318,6 +318,58 @@ inline Tensor sub(std::shared_ptr<Tensor> a, std::shared_ptr<Tensor> b) {
     return result;
 }
 
+// ── embedding ────────────────────────────────────────────────────────────────
+// weight: {V, D} (2-D, contiguous), ids: length B*T in [0, V) → {B, T, D}
+inline Tensor embedding(std::shared_ptr<Tensor> weight,
+                        const std::vector<int>& ids,
+                        size_t B, size_t T) {
+    if (weight->ndim() != 2)
+        throw std::runtime_error("embedding: weight must be 2-D {V, D}");
+    if (!weight->is_contiguous())
+        throw std::runtime_error("embedding: weight must be contiguous");
+    if (ids.size() != B * T)
+        throw std::runtime_error("embedding: ids.size() must equal B * T");
+
+    size_t V = weight->shape_[0];
+    size_t D = weight->shape_[1];
+    size_t n_tokens = B * T;
+    for (int id : ids) {
+        if (id < 0 || static_cast<size_t>(id) >= V)
+            throw std::runtime_error("embedding: token id out of range");
+    }
+
+    Tensor result({B, T, D});
+    const float* wp = weight->raw_ptr();
+    float*       rp = result.raw_ptr();
+    #pragma omp parallel for schedule(static)
+    for (size_t p = 0; p < n_tokens; ++p) {
+        const float* src = wp + static_cast<size_t>(ids[p]) * D;
+        float*       dst = rp + p * D;
+        for (size_t d = 0; d < D; ++d)
+            dst[d] = src[d];
+    }
+
+    result.op_name_ = "embedding";
+    result.inputs_  = {weight};
+
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
+
+    result.backward_fn_ = [weight, grad_out, ids, n_tokens, D]() {
+        // d_weight[ids[p], :] += d_out[p, :]  (sequential scatter-add to avoid races on repeated ids)
+        const float* gop = grad_out->raw_ptr();
+        float*       gwp = weight->grad().raw_ptr();   // accumulate
+        for (size_t p = 0; p < n_tokens; ++p) {
+            const float* go_row = gop + p * D;
+            float*       gw_row = gwp + static_cast<size_t>(ids[p]) * D;
+            for (size_t d = 0; d < D; ++d)
+                gw_row[d] += go_row[d];
+        }
+    };
+
+    return result;
+}
+
 // ── Graph inspection helper ──────────────────────────────────────────────────
 // Prints the op chain from a result node back to leaves.
 // Useful for debugging — run this after a forward pass to see the graph.

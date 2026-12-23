@@ -78,6 +78,38 @@ struct Linear : public Module {
     }
 };
 
+// ── Embedding ────────────────────────────────────────────────────────────────
+// Lookup table mapping integer token ids {B, T} → vectors {B, T, D}.
+// Standalone (does not inherit Module) because inputs are integer ids rather
+// than a float Tensor.
+//
+struct Embedding {
+    size_t vocab_size;
+    size_t embed_dim;
+
+    std::shared_ptr<Tensor> W;
+
+    Embedding(size_t vocab_size, size_t embed_dim, float init_std = 0.02f)
+        : vocab_size(vocab_size), embed_dim(embed_dim)
+    {
+        W = std::make_shared<Tensor>(Tensor::randn({vocab_size, embed_dim}, 0.0f, init_std));
+        W->requires_grad_ = true;
+    }
+
+    Tensor forward(const std::vector<int>& ids, size_t B, size_t T) const {
+        return ops::embedding(W, ids, B, T);
+    }
+
+    std::vector<std::shared_ptr<Tensor>> parameters() const {
+        return {W};
+    }
+
+    void print_info() const {
+        std::cout << "Embedding(" << vocab_size << ", " << embed_dim << ")"
+                  << "  W:" << W->shape_str() << "\n";
+    }
+};
+
 // ── Activations ──────────────────────────────────────────────────────────────
 struct ReLU : public Module {
     Tensor forward(std::shared_ptr<Tensor> x) override {

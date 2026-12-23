@@ -119,6 +119,131 @@ void test_relu_backward_gradcheck() {
     grad_check(x, loss_fn);
 }
 
+// ── embedding: forward and error checks ───────────────────────────────────────
+void test_embedding_forward_and_errors() {
+    auto W = std::make_shared<Tensor>(
+        std::vector<size_t>{4, 2},
+        std::vector<float>{1, 2,
+                           3, 4,
+                           5, 6,
+                           7, 8});
+    std::vector<int> ids = {2, 0, 2,
+                            1, 3, 2};
+    Tensor y = ops::embedding(W, ids, 2, 3);
+    ASSERT(y.shape_ == (std::vector<size_t>{2, 3, 2}));
+    ASSERT_NEAR(y.at({0, 0, 0}), 5.0f, 1e-6f);
+    ASSERT_NEAR(y.at({0, 0, 1}), 6.0f, 1e-6f);
+    ASSERT_NEAR(y.at({0, 1, 0}), 1.0f, 1e-6f);
+    ASSERT_NEAR(y.at({0, 2, 0}), 5.0f, 1e-6f);
+    ASSERT_NEAR(y.at({1, 0, 0}), 3.0f, 1e-6f);
+    ASSERT_NEAR(y.at({1, 1, 1}), 8.0f, 1e-6f);
+    ASSERT_NEAR(y.at({1, 2, 1}), 6.0f, 1e-6f);
+
+    auto expect_throws = [](auto&& fn) {
+        bool threw = false;
+        try { fn(); } catch (const std::runtime_error&) { threw = true; }
+        ASSERT(threw);
+    };
+
+    expect_throws([&]() { ops::embedding(W, {-1, 0}, 1, 2); });   // negative id
+    expect_throws([&]() { ops::embedding(W, {0, 4}, 1, 2); });    // id >= V
+    expect_throws([&]() { ops::embedding(W, {0, 1}, 1, 3); });    // size != B*T
+    auto w3d = std::make_shared<Tensor>(std::vector<size_t>{2, 2, 2});
+    expect_throws([&]() { ops::embedding(w3d, {0, 1}, 1, 2); });  // non-2-D
+    auto w_nc = std::make_shared<Tensor>(W->transpose());
+    expect_throws([&]() { ops::embedding(w_nc, {0, 1}, 1, 2); }); // non-contiguous
+}
+
+// ── embedding backward: repeated ids manual check ─────────────────────────────
+void test_embedding_backward_repeated_ids_manual() {
+    auto W = std::make_shared<Tensor>(
+        std::vector<size_t>{4, 2},
+        std::vector<float>{1, 2,
+                           3, 4,
+                           5, 6,
+                           7, 8});
+    std::vector<int> ids = {2, 0, 2};
+    float w[6] = {0.1f, 0.2f,
+                  1.0f, -0.5f,
+                  0.3f, 0.4f};
+
+    Tensor y = ops::embedding(W, ids, 1, 3);
+    for (size_t i = 0; i < 6; ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    ASSERT(W->grad_ != nullptr);
+    ASSERT(W->grad_->shape_ == (std::vector<size_t>{4, 2}));
+    // row 0: single occurrence
+    ASSERT_NEAR(W->grad_->at({0, 0}),  1.0f, 1e-5f);
+    ASSERT_NEAR(W->grad_->at({0, 1}), -0.5f, 1e-5f);
+    // row 1: unused
+    ASSERT_NEAR(W->grad_->at({1, 0}),  0.0f, 1e-5f);
+    ASSERT_NEAR(W->grad_->at({1, 1}),  0.0f, 1e-5f);
+    // row 2: summed from positions 0 and 2
+    ASSERT_NEAR(W->grad_->at({2, 0}),  0.4f, 1e-5f);
+    ASSERT_NEAR(W->grad_->at({2, 1}),  0.6f, 1e-5f);
+    // row 3: unused
+    ASSERT_NEAR(W->grad_->at({3, 0}),  0.0f, 1e-5f);
+    ASSERT_NEAR(W->grad_->at({3, 1}),  0.0f, 1e-5f);
+
+    // second backward() must accumulate (+=)
+    y.backward();
+    ASSERT_NEAR(W->grad_->at({2, 0}),  0.8f, 1e-5f);
+    ASSERT_NEAR(W->grad_->at({2, 1}),  1.2f, 1e-5f);
+}
+
+// ── embedding backward: weighted grad check ───────────────────────────────────
+void test_embedding_backward_gradcheck() {
+    auto W = std::make_shared<Tensor>(Tensor::randn({5, 3}, 0.0f, 0.5f));
+    std::vector<int> ids = {3, 0, 3,
+                            2, 3, 0};   // rows 1 and 4 unused; 0 and 3 repeated
+    std::vector<float> w = {0.4f, -1.1f, 0.7f, 0.2f, -0.5f, 1.3f,
+                            -0.9f, 0.6f, 1.2f, -0.3f, 0.8f, -1.4f,
+                            0.5f, 1.0f, -0.6f, 1.1f, -0.2f, 0.9f};
+
+    auto loss_fn = [&]() -> float {
+        Tensor y = ops::embedding(W, ids, 2, 3);
+        float sum = 0.0f;
+        for (size_t i = 0; i < w.size(); ++i)
+            sum += y.raw_ptr()[i] * w[i];
+        return sum;
+    };
+
+    Tensor y = ops::embedding(W, ids, 2, 3);
+    for (size_t i = 0; i < w.size(); ++i)
+        y.grad().raw_ptr()[i] = w[i];
+    y.backward();
+
+    grad_check(W, loss_fn);
+}
+
+// ── Embedding layer integration with batched 3-D matmul ───────────────────────
+void test_embedding_layer_integration() {
+    nn::Embedding emb(5, 3);
+    ASSERT(emb.parameters().size() == 1u);
+    ASSERT(emb.parameters()[0] == emb.W);
+    ASSERT(emb.W->shape_ == (std::vector<size_t>{5, 3}));
+
+    std::vector<int> ids = {1, 4, 1, 2, 0, 4};
+    auto x = std::make_shared<Tensor>(emb.forward(ids, 2, 3));
+    auto proj = std::make_shared<Tensor>(Tensor::randn({2, 3, 2}, 0.0f, 0.5f));
+    Tensor out = ops::matmul(x, proj);
+    ASSERT(out.shape_ == (std::vector<size_t>{2, 3, 2}));
+
+    std::vector<float> w = {0.3f, -0.7f, 1.2f, -0.4f, 0.8f, 0.5f,
+                            -1.1f, 0.6f, 0.2f, 0.9f, -0.3f, 1.4f};
+    for (size_t i = 0; i < w.size(); ++i)
+        out.grad().raw_ptr()[i] = w[i];
+    out.backward();
+
+    ASSERT(emb.W->grad_ != nullptr);
+    ASSERT(emb.W->grad_->shape_ == (std::vector<size_t>{5, 3}));
+    // row 3 was unused, so its gradient must remain 0
+    for (size_t d = 0; d < 3; ++d)
+        ASSERT_NEAR(emb.W->grad_->at({3, d}), 0.0f, 1e-6f);
+}
+
 // ── add_bias backward: manual check ───────────────────────────────────────────
 // out = x + bias (broadcast)
 // d_x    = d_out (same shape, pass-through)
@@ -506,6 +631,12 @@ int main() {
 
     std::cout << "\n── softmax ───────────────────────────────\n";
     RUN_TEST(test_softmax_backward_gradcheck);
+
+    std::cout << "\n── embedding ─────────────────────────────\n";
+    RUN_TEST(test_embedding_forward_and_errors);
+    RUN_TEST(test_embedding_backward_repeated_ids_manual);
+    RUN_TEST(test_embedding_backward_gradcheck);
+    RUN_TEST(test_embedding_layer_integration);
 
     std::cout << "\n── add_bias ──────────────────────────────\n";
     RUN_TEST(test_add_bias_backward_manual);
