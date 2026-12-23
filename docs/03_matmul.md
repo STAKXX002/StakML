@@ -1,14 +1,12 @@
 # Matrix Multiply
 
-Matrix multiply is the single most important operation in a neural network. Every Linear layer is one matmul. The speed of matmul determines the speed of training. Understanding *why* the naive version is slow - and how tiling fixes it - is the foundation of GPU programming.
+Matrix multiply is the single most important operation in a neural network. Every `Linear` layer is one matmul. The speed of matmul determines the speed of training. Understanding *why* the naive version is slow — and how tiling fixes it — is the foundation of CPU and GPU linear algebra.
 
 ## The naive algorithm
 
-```
-C[i][j] = sum_k( A[i][k] * B[k][j] )
-```
+$$C_{i,j} = \sum_{k=0}^{K-1} A_{i,k} B_{k,j}$$
 
-Three nested loops, O(M·K·N) multiply-adds. For a 1024×1024 square multiply: ~1 billion operations. This is trivially correct but pathologically slow on any modern CPU because of memory access patterns.
+Three nested loops, $O(M \cdot K \cdot N)$ multiply-adds. For a $1024 \times 1024$ square multiply: ~1 billion multiply-adds. This is trivially correct but slow on modern CPUs because of memory access patterns.
 
 ## Why the naive version is slow: memory hierarchy
 
@@ -21,18 +19,18 @@ L3 cache:  8–32 MB, ~40 cycles latency
 DRAM:      ∞,       ~200 cycles latency
 ```
 
-The naive algorithm's inner loop iterates over column `j` of B:
+The naive algorithm's inner loop iterates over column `j` of `B`:
 
 ```cpp
 for (j = 0; j < N; ++j)
     C[i][j] += A[i][k] * B[k][j];   // B[k][j], B[k][j+1], B[k][j+2]...
 ```
 
-`B[k][j]` and `B[k][j+1]` are adjacent in memory (row-major). But when we move to the next `k`, we jump a full row - `N` floats - forward in memory. For large N, that row doesn't fit in L1. We get a cache miss on every single `k` iteration, paying 200 cycles for every multiply. The CPU computes at 1 cycle but waits 200. Utilization: 0.5%.
+`B[k][j]` and `B[k][j+1]` are adjacent in memory (row-major). But when we move to the next `k`, we jump a full row — `N` floats — forward in memory. For large `N`, that row doesn't fit in L1, causing cache misses on every `k` iteration.
 
 ## The fix: blocking (tiling)
 
-The idea: instead of accessing one element of B per inner iteration, load a *tile* (a small submatrix) of B into cache and reuse it as many times as possible before it gets evicted.
+The idea: instead of accessing one element of `B` per inner iteration, load a *tile* (a small submatrix) of `B` into cache and reuse it as many times as possible before it gets evicted.
 
 ```
                   ┌──────┐
@@ -45,22 +43,24 @@ The idea: instead of accessing one element of B per inner iteration, load a *til
  └──────┘  └────────────────────────────────┘
 ```
 
-StakML's CPU implementation:
+In `include/stakml/tensor.hpp`, the CPU implementation lives in three private static helpers (`matmul_2d_cpu`, `matmul_A_BT_2d_cpu`, `matmul_AT_B_2d_cpu`) taking `bool parallel`:
 
 ```cpp
-const size_t BLOCK = 64;   // tile side - tuned to fit in L1
-
-#pragma omp parallel for schedule(static) collapse(2)
+const size_t BLOCK = 64;
+#pragma omp parallel for schedule(static) collapse(2) if(parallel)
 for (size_t i = 0; i < M; i += BLOCK) {
     for (size_t j = 0; j < N; j += BLOCK) {
         for (size_t k = 0; k < K; k += BLOCK) {
-            // process the BLOCK×BLOCK tile
-            for (size_t ii = i; ii < min(i+BLOCK, M); ++ii) {
-                for (size_t kk = k; kk < min(k+BLOCK, K); ++kk) {
+            size_t i_end = std::min(i + BLOCK, M);
+            size_t j_end = std::min(j + BLOCK, N);
+            size_t k_end = std::min(k + BLOCK, K);
+            for (size_t ii = i; ii < i_end; ++ii) {
+                for (size_t kk = k; kk < k_end; ++kk) {
                     float a_ik = A[ii*K + kk];   // scalar - stays in register
                     #pragma omp simd
-                    for (size_t jj = j; jj < min(j+BLOCK, N); ++jj)
+                    for (size_t jj = j; jj < j_end; ++jj) {
                         C[ii*N + jj] += a_ik * B[kk*N + jj];
+                    }
                 }
             }
         }
@@ -70,26 +70,69 @@ for (size_t i = 0; i < M; i += BLOCK) {
 
 Key details:
 
-- **BLOCK=64**: 64×64 floats = 16 KB - fits comfortably in L1
-- **`a_ik` hoisted**: the compiler keeps this in a register across the inner `jj` loop - zero memory reads for A in the inner loop
-- **`#pragma omp simd`**: tells the compiler to emit SIMD (AVX2) instructions for the `jj` loop - 8 multiply-adds per cycle instead of 1
-- **`collapse(2)`**: OpenMP parallelizes both `i` and `j` loops together - better load balancing across cores than parallelizing just `i`
+- **`BLOCK = 64`**: $64 \times 64$ floats = 16 KB — fits comfortably in L1 cache.
+- **`a_ik` hoisted**: kept in a register across the inner `jj` loop — zero memory reads for `A` in the inner loop.
+- **`#pragma omp simd`**: enables SIMD vectorization (e.g. AVX2) along the contiguous `jj` loop.
+- **`collapse(2)` + `if(parallel)`**: OpenMP parallelizes both `i` and `j` tile loops together for 2-D and small-batch 3-D calls, and skips the inner team when an outer batch loop is already parallelized.
 
 ## The three matmul variants
 
-The backward pass of a Linear layer needs not just `C = A @ B` but also `dA = dC @ W.T` and `dW = X.T @ dC`. Rather than calling `.transpose()` (which would make the tensor non-contiguous and kill cache performance), StakML has three separate blocked kernels that handle the access patterns directly:
+The backward pass needs not just $C = A B$ but also $dA = dC \, B^{\mathsf{T}}$ and $dB = A^{\mathsf{T}} dC$. Rather than calling `.transpose()` (which makes a tensor non-contiguous), StakML provides three blocked kernels that handle the transposed access patterns directly:
 
-| Function | Computes | Used for |
-|---|---|---|
-| `matmul(A, B)` | `A @ B` | forward pass |
-| `matmul_A_BT(A, B)` | `A @ B.T` | backward: `dInput = dOutput @ W.T` |
-| `matmul_AT_B(A, B)` | `A.T @ B` | backward: `dW = Input.T @ dOutput` |
+| Function | Computes | 2-D shapes | 3-D shapes | Used for |
+|---|---|---|---|---|
+| `matmul(A, B)` | $A B$ | $(M,K) \times (K,N) \to (M,N)$ | $(B,M,K) \times (B,K,N) \to (B,M,N)$ | forward pass |
+| `matmul_A_BT(A, B)` | $A B^{\mathsf{T}}$ | $(M,K) \times (N,K) \to (M,N)$ | $(B,M,K) \times (B,N,K) \to (B,M,N)$ | backward: $dA = dC \, B^{\mathsf{T}}$ |
+| `matmul_AT_B(A, B)` | $A^{\mathsf{T}} B$ | $(M,K) \times (M,N) \to (K,N)$ | $(B,M,K) \times (B,M,N) \to (B,K,N)$ | backward: $dB = A^{\mathsf{T}} dC$ |
 
-Each has its own loop order optimized for the transposed access pattern - no runtime transpose, no non-contiguous strides in the inner loop.
+## Batched 3-D matmul with autograd
 
-## The CUDA plan
+`Tensor::matmul`, `Tensor::matmul_A_BT`, `Tensor::matmul_AT_B`, and `ops::matmul` support both 2-D and batched 3-D tensors with matching batch dimension $B$ (no batch broadcasting).
 
-On GPU, the same principle applies but the numbers are different:
+### Equations and shapes
+
+- **Forward** with $A : (B, M, K)$, $W : (B, K, N)$, $C : (B, M, N)$:
+  $$C_{b,i,j} = \sum_{k=0}^{K-1} A_{b,i,k} W_{b,k,j} \qquad \text{for } b \in \{0, \dots, B-1\}$$
+- **Backward** with upstream gradient $g_C : (B, M, N)$ (computed in `ops::matmul` via `dC.matmul_A_BT(*b)` and `a->matmul_AT_B(dC)`, then accumulated flat via `accumulate`):
+  $$g_A \mathrel{+}= dA, \quad dA_{b} = g_{C,b} W_{b}^{\mathsf{T}} \qquad \bigl(g_C : (B,M,N),\; W : (B,K,N) \implies dA, g_A : (B,M,K)\bigr)$$
+  $$g_W \mathrel{+}= dW, \quad dW_{b} = A_{b}^{\mathsf{T}} g_{C,b} \qquad \bigl(A : (B,M,K),\; g_C : (B,M,N) \implies dW, g_W : (B,K,N)\bigr)$$
+
+### Worked numeric example
+
+Take $B = 2, M = 2, K = 2, N = 2$:
+
+- $A_0 = \begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix},\; W_0 = \begin{bmatrix} 1 & 0 \\ 2 & 1 \end{bmatrix}$ → $C_0 = A_0 W_0 = \begin{bmatrix} 5 & 2 \\ 11 & 4 \end{bmatrix}$
+- $A_1 = \begin{bmatrix} 2 & -1 \\ 0 & 3 \end{bmatrix},\; W_1 = \begin{bmatrix} 3 & 1 \\ -1 & 2 \end{bmatrix}$ → $C_1 = A_1 W_1 = \begin{bmatrix} 7 & 0 \\ -3 & 6 \end{bmatrix}$
+
+Suppose the upstream gradients are:
+
+- $g_{C,0} = \begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix}$, $g_{C,1} = \begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix}$
+
+Then each batch slice differentiates independently:
+
+- $dA_0 = g_{C,0} W_0^{\mathsf{T}} = \begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix}\begin{bmatrix} 1 & 2 \\ 0 & 1 \end{bmatrix} = \begin{bmatrix} 1 & 2 \\ 0 & 2 \end{bmatrix}$,
+  $dW_0 = A_0^{\mathsf{T}} g_{C,0} = \begin{bmatrix} 1 & 3 \\ 2 & 4 \end{bmatrix}\begin{bmatrix} 1 & 0 \\ 0 & 2 \end{bmatrix} = \begin{bmatrix} 1 & 6 \\ 2 & 8 \end{bmatrix}$
+- $dA_1 = g_{C,1} W_1^{\mathsf{T}} = \begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix}\begin{bmatrix} 3 & -1 \\ 1 & 2 \end{bmatrix} = \begin{bmatrix} 1 & 2 \\ -2 & 3 \end{bmatrix}$,
+  $dW_1 = A_1^{\mathsf{T}} g_{C,1} = \begin{bmatrix} 2 & 0 \\ -1 & 3 \end{bmatrix}\begin{bmatrix} 0 & 1 \\ -1 & 1 \end{bmatrix} = \begin{bmatrix} 0 & 2 \\ -3 & 2 \end{bmatrix}$
+
+So $dA$ has shape $(2, 2, 2)$ and $dW$ has shape $(2, 2, 2)$, accumulated into `a->grad()` and `b->grad()`.
+
+### Why it works
+
+Each batch index $b$ is a completely independent 2-D matrix multiply with no cross-batch coupling in either forward or backward. Because inputs are required to be contiguous, slice $b$ sits at fixed flat offsets `b * M * K`, `b * K * N`, and `b * M * N`, so the 3-D path reuses the exact same 2-D blocked kernels with zero extra allocations and disjoint output slices.
+
+### Validation and threading (matching `tensor.hpp`)
+
+- **Contiguity:** Non-contiguous 3-D inputs throw `std::runtime_error` (call `.contiguous()` first).
+- **Shapes & ranks:** Mixed 2-D/3-D ranks, ranks other than 2 or 3, batch mismatches, and inner/outer dimension mismatches all throw `std::runtime_error`.
+- **OpenMP dispatch:**
+  - If `B >= omp_get_max_threads()`, the outer batch loop runs with `#pragma omp parallel for schedule(static)` and each slice calls the 2-D kernel with `parallel = false` (no nested OpenMP teams).
+  - If `B < omp_get_max_threads()`, the batch loop runs serially and each slice calls the 2-D kernel with `parallel = true`, so small batches still parallelize across the `(i, j)` (or `(k, n)`) blocks inside each matmul.
+- **Backends:** The 2-D path keeps the existing `STAKML_CUDA` (cuBLAS) and `STAKML_VULKAN` guards unchanged; batched 3-D runs on the OpenMP CPU path.
+
+## GPU backends
+
+On GPU, the same tiling principle applies with different memory latency/bandwidth numbers:
 
 ```
 Global memory (DRAM): ~400 cycle latency, ~900 GB/s bandwidth
@@ -97,28 +140,27 @@ Shared memory (SRAM): ~20 cycle latency,  ~19 TB/s bandwidth
 Registers:            ~1 cycle
 ```
 
-The naive GPU kernel (one thread per output element, reads A and B from global memory) issues `K` global reads per thread × `M·N` threads = `M·N·K` global reads total. For 1024³: 1 billion global memory transactions.
+The naive GPU kernel (`src/backend/cuda/matmul_naive.cu`, one thread per output element) reads `A` and `B` directly from global memory. The shared-memory tiled kernel (`src/backend/cuda/matmul_tiled.cu`, `TILE = 16`) stages `TILE × TILE` submatrices into on-chip shared memory with two `__syncthreads()` barriers per tile step:
 
-The tiled CUDA kernel (Phase 2) follows the same logic as the CPU blocker but using on-chip **shared memory** as the tile buffer:
-
-```
-Phase 1 (current):   cuBLAS handles the tiling for us
-Phase 2 (planned):   write it ourselves
-
+```cpp
 __shared__ float As[TILE][TILE];   // tile of A in shared mem
 __shared__ float Bs[TILE][TILE];   // tile of B in shared mem
 
 // All threads in a block cooperatively load one tile from global mem
-As[ty][tx] = A[row * K + (tile * TILE + tx)];
-Bs[ty][tx] = B[(tile * TILE + ty) * N + col];
+As[threadIdx.y][threadIdx.x] = (row < M && a_col < K) ? A[row * K + a_col] : 0.0f;
+Bs[threadIdx.y][threadIdx.x] = (b_row < K && col < N) ? B[b_row * N + col] : 0.0f;
 __syncthreads();
 
-// Each thread computes its partial dot product from the tile (fast)
+// Each thread computes its partial dot product from the tile
 for (int k = 0; k < TILE; ++k)
-    acc += As[ty][k] * Bs[k][tx];
+    acc += As[threadIdx.y][k] * Bs[k][threadIdx.x];
 __syncthreads();
 ```
 
-Each global memory byte is loaded once per tile but used `TILE` times. For TILE=16: 16× fewer global memory reads. For TILE=32: 32× fewer. This is the core of all GPU linear algebra.
+Each global memory byte is loaded once per tile and reused `TILE` times (16× fewer global reads for `TILE = 16`).
 
-The Phase 2 implementation will replace `cublas_matmul` in `include/stakml/cuda/matmul.cuh` with a hand-written kernel that does exactly this.
+Current backend status in this repo:
+
+- **Phase 1 (shipped, wired into `tensor.hpp`):** `include/stakml/cuda/matmul.cuh` wraps cuBLAS SGEMM for the three 2-D matmul variants when built with `-DSTAKML_CUDA=ON`.
+- **Phase 2 (shipped as `stakml_cuda_kernels`):** `src/backend/cuda/matmul_naive.cu` and `src/backend/cuda/matmul_tiled.cu` are built when `-DSTAKML_CUDA=ON`, though `tensor.hpp` still routes 2-D GPU matmuls through cuBLAS.
+- **Vulkan (opt-in, `-DSTAKML_VULKAN=ON`):** `tensor.hpp` also dispatches 2-D `matmul` to `VulkanMatmul`.

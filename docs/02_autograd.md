@@ -2,7 +2,7 @@
 
 ## The problem
 
-Training a neural network means computing `dL/dW` for every weight `W` - how much does the loss change if we nudge `W` slightly? With a tiny network you could derive this by hand. With a real one (dozens of layers, millions of parameters) you need the computer to do it automatically.
+Training a neural network means computing $\frac{\partial L}{\partial W}$ for every weight $W$ — how much does the loss change if we nudge $W$ slightly? With a tiny network you could derive this by hand. With a real one (dozens of layers, millions of parameters) you need the computer to do it automatically.
 
 That's what autograd is: automatic differentiation via a dynamically-built computation graph.
 
@@ -20,12 +20,12 @@ result.op_name_ = "matmul";       // what happened
 result.inputs_  = {a, b};         // who the parents are (shared_ptr)
 ```
 
-After a full forward pass, these links form a directed acyclic graph (DAG) - the computation graph. Leaf tensors (weights, inputs) have empty `inputs_`. Intermediate tensors point back to whoever created them.
+After a full forward pass, these links form a directed acyclic graph (DAG) — the computation graph. Leaf tensors (weights, inputs) have empty `inputs_`. Intermediate tensors point back to whoever created them.
 
 ```
-   [W]    [x]
+   [x]    [W]
      \    /
-     matmul         op_name_="matmul", inputs_={W, x}
+     matmul         op_name_="matmul", inputs_={x, W}
         |
      add_bias       op_name_="add_bias", inputs_={matmul_out, b}
         |
@@ -38,11 +38,11 @@ After a full forward pass, these links form a directed acyclic graph (DAG) - the
 
 ## The backward pass
 
-`tensor.backward()` does three things:
+`tensor.backward()` (in `include/stakml/tensor.hpp`) does three things:
 
-**Step 1: Seed the gradient.** The loss tensor gets `grad_ = ones(shape)`. This seeds `dL/dL = 1`, which is trivially correct and starts the chain.
+**Step 1: Seed the gradient if needed.** If `grad_` is null or all zeros, `backward()` sets `grad_ = Tensor(shape_, 1.0f)` to seed $\frac{\partial L}{\partial L} = 1$. If a non-zero upstream gradient is already present (e.g. seeded by `ops::nll_loss` or a weighted gradcheck), it is left untouched.
 
-**Step 2: Topological sort.** Starting from the loss, walk the graph recursively following `inputs_`. Collect nodes in visit order, then reverse it. The result is a sequence where every node appears *before* its parents - i.e., consumers before producers.
+**Step 2: Topological sort.** Starting from the root tensor, walk the graph recursively following `inputs_`. Collect nodes in post-order, then reverse it. The result is a sequence where every node appears *before* its parents — i.e., consumers before producers.
 
 ```cpp
 std::function<void(Tensor*)> build_topo = [&](Tensor* t) {
@@ -56,35 +56,36 @@ build_topo(this);
 std::reverse(topo.begin(), topo.end());
 ```
 
-**Step 3: Fire backward functions.** Walk the sorted list and call each node's `backward_fn_()`. Each function reads the node's own `grad_` (which has already been filled in by the node ahead of it) and *accumulates* the gradient into its inputs' `grad_` buffers.
+**Step 3: Fire backward functions.** Walk the sorted list and call each node's `backward_fn_()`. Each function reads the node's own `grad_` (already filled in by consumers ahead of it) and *accumulates* the gradient into its inputs' `grad_` buffers.
 
 ```cpp
 for (Tensor* t : topo)
     if (t->backward_fn_) t->backward_fn_();
 ```
 
-The accumulation (`+=` not `=`) is important: a parameter used in multiple places (shared weights, like in an RNN) receives gradient contributions from all of them, summed up correctly.
+The accumulation (`+=` not `=`) is important: a parameter used in multiple places receives gradient contributions from all of them, summed up correctly.
 
 ## How a backward function is attached
 
-Inside `ops::relu`:
+Inside `ops::relu` (`include/stakml/ops.hpp`):
 
 ```cpp
 inline Tensor relu(std::shared_ptr<Tensor> x) {
-    Tensor result = x->relu();          // forward computation
+    Tensor result = x->relu();
     result.op_name_ = "relu";
     result.inputs_  = {x};
 
-    result.grad();                      // force-allocate grad_ before capture
-    auto grad_out = result.grad_;       // shared_ptr to result's gradient buffer
+    result.grad();                      // ensure grad_ exists before capture
+    auto grad_out = result.grad_;       // shared_ptr, safe to capture
 
     result.backward_fn_ = [x, grad_out]() {
-        // The chain rule for ReLU:
-        //   dL/dx[i] += dL/d_result[i]  *  (x[i] > 0 ? 1 : 0)
+        // d_x += d_out * (x > 0)
+        // grad_out holds dL/d_result, we push dL/dx into x->grad()
         size_t n = x->num_elements();
         const float* xp  = x->raw_ptr();
-        const float* gop = grad_out->raw_ptr();  // dL/d_result, already filled
-        float*       gxp = x->grad().raw_ptr();  // accumulate into x
+        const float* gop = grad_out->raw_ptr();
+        float*       gxp = x->grad().raw_ptr();   // accumulate
+        #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; ++i)
             gxp[i] += gop[i] * (xp[i] > 0.0f ? 1.0f : 0.0f);
     };
@@ -93,23 +94,123 @@ inline Tensor relu(std::shared_ptr<Tensor> x) {
 }
 ```
 
-The closure captures `x` (the input, to read its values) and `grad_out` (the result's gradient, which will be filled by whoever is above this node in the graph). Both are `shared_ptr`, so they stay alive as long as the graph exists.
+The closure captures `x` (the input) and `grad_out` (the result's gradient buffer, filled by consumers above this node). Both are `std::shared_ptr<Tensor>`, so they stay alive as long as the graph exists. For ops whose derivative depends on the forward output (`sigmoid`, `tanh_act`, `softmax`, `log_softmax`), the closure also captures `result.data_` (`std::shared_ptr<std::vector<float>>`) instead of `result` itself, avoiding both recomputation and reference cycles.
 
-## Why shared_ptr for inputs_?
+## Operation backward rules
+
+All ops below live in `include/stakml/ops.hpp`, use `#pragma omp parallel for schedule(static)` in `backward_fn_`, and accumulate into input gradients (`+=` / `-=`). Let $g_y = \frac{\partial L}{\partial y}$ denote the upstream gradient stored in `grad_out`.
+
+### `ops::add`
+
+Element-wise addition with identical input shapes ($S$ denotes any matching shape).
+
+- **Forward:** $y = a + b$, with $a, b, y : S$
+- **Backward:**
+  $$g_a \mathrel{+}= g_y, \qquad g_b \mathrel{+}= g_y \qquad (g_a, g_b, g_y : S)$$
+- **Worked example** (from `test_add_backward_gradcheck`):
+  - $a = [0.5,\; -0.3,\; 1.2]$, $b = [-0.7,\; 0.2,\; 0.9]$, shape $(1, 3)$
+  - Forward: $y = [-0.2,\; -0.1,\; 2.1]$
+  - Upstream gradient: $g_y = [0.3,\; -1.1,\; 0.7]$
+  - Backward: $g_a = [0.3,\; -1.1,\; 0.7]$, $g_b = [0.3,\; -1.1,\; 0.7]$
+- **Why it works:** Since $\frac{\partial (a_i + b_i)}{\partial a_i} = 1$ and $\frac{\partial (a_i + b_i)}{\partial b_i} = 1$, addition passes the upstream gradient unchanged to both inputs. Each loop iteration accesses only index `i`, so parallel execution is safe even if `a` and `b` alias (in which case `a->grad()` receives $2 g_y$).
+
+### `ops::sub`
+
+Element-wise subtraction with identical input shapes.
+
+- **Forward:** $y = a - b$, with $a, b, y : S$
+- **Backward:**
+  $$g_a \mathrel{+}= g_y, \qquad g_b \mathrel{-}= g_y \qquad (g_a, g_b, g_y : S)$$
+- **Worked example** (from `test_sub_backward_gradcheck`):
+  - $a = [0.5,\; -0.3,\; 1.2]$, $b = [-0.7,\; 0.2,\; 0.9]$, shape $(1, 3)$
+  - Forward: $y = [1.2,\; -0.5,\; 0.3]$
+  - Upstream gradient: $g_y = [0.4,\; -1.2,\; 0.8]$
+  - Backward: $g_a = [0.4,\; -1.2,\; 0.8]$, $g_b = [-0.4,\; 1.2,\; -0.8]$
+- **Why it works:** $\frac{\partial (a_i - b_i)}{\partial a_i} = +1$ and $\frac{\partial (a_i - b_i)}{\partial b_i} = -1$. Nudging $b_i$ upward decreases $y_i$ by the same amount, so the gradient into $b$ is negated. If `a` and `b` alias, `gap[i] += gop[i]; gbp[i] -= gop[i];` cancels to $0$, matching $\frac{d}{da}(a - a) = 0$.
+
+### `ops::mul_scalar`
+
+Multiplies every element of a tensor by a constant scalar $s \in \mathbb{R}$.
+
+- **Forward:** $y = s \cdot x$, with $x, y : S$ and scalar $s \in \mathbb{R}$
+- **Backward:**
+  $$g_x \mathrel{+}= s \cdot g_y \qquad (g_x, g_y : S)$$
+- **Worked example** (from `test_mul_scalar_backward_gradcheck`):
+  - $x = [-1.5,\; 0.3,\; 2.0,\; -0.7]$, shape $(1, 4)$, $s = -2.5$
+  - Forward: $y = [3.75,\; -0.75,\; -5.0,\; 1.75]$
+  - Upstream gradient: $g_y = [0.3,\; -1.1,\; 0.7,\; 1.4]$
+  - Backward: $g_x = [-0.75,\; 2.75,\; -1.75,\; -3.5]$
+- **Why it works:** Scaling is linear with derivative $\frac{\partial (s x_i)}{\partial x_i} = s$. Negative $s$ flips the sign of the upstream gradient, and $|s|$ scales its magnitude.
+
+### `ops::sigmoid`
+
+Element-wise logistic sigmoid. The backward closure captures `out_data = result.data_` to reuse $y = \sigma(x)$.
+
+- **Forward:** $y_i = \sigma(x_i) = \frac{1}{1 + e^{-x_i}}$, with $x, y : S$
+- **Backward:**
+  $$g_{x,i} \mathrel{+}= g_{y,i} \cdot y_i (1 - y_i) \qquad (g_x, g_y, y : S)$$
+- **Worked example:**
+  - $x = [0,\; \ln 3] \approx [0,\; 1.0986]$, shape $(1, 2)$
+  - Forward: $y = [0.5,\; 0.75]$
+  - Local derivatives $y(1 - y)$: $[0.5 \cdot 0.5,\; 0.75 \cdot 0.25] = [0.25,\; 0.1875]$
+  - Upstream gradient: $g_y = [2.0,\; -4.0]$
+  - Backward: $g_x = [2.0 \cdot 0.25,\; -4.0 \cdot 0.1875] = [0.5,\; -0.75]$
+- **Why it works:** Differentiating $(1 + e^{-x})^{-1}$ yields $\frac{e^{-x}}{(1 + e^{-x})^2} = \frac{1}{1 + e^{-x}} \cdot \frac{e^{-x}}{1 + e^{-x}} = y(1 - y)$. Reusing `result.data_` avoids recomputing `std::exp(-x)` in backward. When $|x|$ is large, $y$ saturates near $0$ or $1$, making $y(1 - y) \approx 0$ (vanishing gradient).
+
+### `ops::tanh_act`
+
+Element-wise hyperbolic tangent. The backward closure captures `out_data = result.data_` to reuse $y = \tanh(x)$.
+
+- **Forward:** $y_i = \tanh(x_i) = \frac{e^{x_i} - e^{-x_i}}{e^{x_i} + e^{-x_i}}$, with $x, y : S$
+- **Backward:**
+  $$g_{x,i} \mathrel{+}= g_{y,i} \cdot (1 - y_i^2) \qquad (g_x, g_y, y : S)$$
+- **Worked example:**
+  - $x = [0,\; \operatorname{artanh}(0.5)] \approx [0,\; 0.5493]$, shape $(1, 2)$
+  - Forward: $y = [0.0,\; 0.5]$
+  - Local derivatives $1 - y^2$: $[1.0,\; 0.75]$
+  - Upstream gradient: $g_y = [1.5,\; -2.0]$
+  - Backward: $g_x = [1.5 \cdot 1.0,\; -2.0 \cdot 0.75] = [1.5,\; -1.5]$
+- **Why it works:** Using $\tanh x = \frac{\sinh x}{\cosh x}$ and the quotient rule, $\frac{d}{dx}\tanh x = \frac{\cosh^2 x - \sinh^2 x}{\cosh^2 x} = 1 - \tanh^2 x = 1 - y^2$. Reusing `result.data_` avoids calling `std::tanh` again during backward.
+
+### `ops::softmax` (2-D, row-wise)
+
+Applies softmax independently across each row of a 2-D tensor. `Tensor::softmax()` subtracts the row maximum $m_r = \max_k x_{r,k}$ for numerical stability; the backward closure captures `out_data = result.data_` to reuse $y$.
+
+- **Forward** ($x, y : (R, C)$):
+  $$y_{r,j} = \frac{e^{x_{r,j} - m_r}}{\sum_{k=0}^{C-1} e^{x_{r,k} - m_r}}, \qquad m_r = \max_{0 \le k < C} x_{r,k}$$
+- **Backward** ($g_x, g_y, y : (R, C)$, parallelized over rows $r \in [0, R)$):
+  $$\text{dot}_r = \sum_{k=0}^{C-1} g_{y,r,k} \, y_{r,k}, \qquad g_{x,r,j} \mathrel{+}= y_{r,j}\left(g_{y,r,j} - \text{dot}_r\right)$$
+- **Worked example** (one row, $R = 1, C = 3$):
+  - $x = [\ln 0.5,\; \ln 0.3,\; \ln 0.2] \approx [-0.6931,\; -1.2040,\; -1.6094]$
+  - Forward: $y = [0.5,\; 0.3,\; 0.2]$
+  - Upstream gradient: $g_y = [1.0,\; 2.0,\; 0.0]$
+  - Row dot product: $\text{dot} = 1.0(0.5) + 2.0(0.3) + 0.0(0.2) = 1.1$
+  - Backward:
+    - $g_{x,0} = 0.5 \cdot (1.0 - 1.1) = -0.05$
+    - $g_{x,1} = 0.3 \cdot (2.0 - 1.1) = +0.27$
+    - $g_{x,2} = 0.2 \cdot (0.0 - 1.1) = -0.22$
+  - Notice $g_{x,0} + g_{x,1} + g_{x,2} = 0$.
+- **Why it works:** Subtracting $m_r$ multiplies numerator and denominator by $e^{-m_r}$, leaving both $y$ and its derivative unchanged. Because the denominator couples all elements in a row, the Jacobian is $\frac{\partial y_{r,k}}{\partial x_{r,j}} = y_{r,k}(\delta_{kj} - y_{r,j})$. Summing over $k$ yields:
+  $$\sum_{k} g_{y,r,k} \, y_{r,k}(\delta_{kj} - y_{r,j}) = y_{r,j}\left(g_{y,r,j} - \sum_k g_{y,r,k} y_{r,k}\right)$$
+  which computes the Jacobian-vector product in $O(C)$ per row instead of materializing a $C \times C$ matrix. Because shifting every logit in a row by a constant leaves softmax unchanged, the gradients in each row always sum to $0$ — and uniform upstream weights ($g_{y,r,j} = c$) give identically zero gradient, so gradchecks must use non-uniform weights.
+
+For `ops::matmul` (2-D and batched 3-D), see [`docs/03_matmul.md`](03_matmul.md). For `ops::log_softmax` and `ops::nll_loss`, see [`docs/05_loss.md`](05_loss.md).
+
+## Why `shared_ptr` for `inputs_`?
 
 `inputs_` holds `shared_ptr<Tensor>`. This means:
 
-- The graph keeps its inputs alive. If you discard the intermediate tensors after the forward pass, they don't get freed - the graph is still holding references.
-- When the graph is eventually destroyed (after `step()` and `zero_grad()`), all intermediate nodes are freed in the right order.
+- The graph keeps its inputs alive. If you discard intermediate tensors after the forward pass, they aren't freed — the graph is still holding references.
+- When the graph is eventually destroyed, all intermediate nodes are freed in the right order.
 
-This is the same ownership model as PyTorch's autograd engine, just without a separate C++ object for "grad_fn".
+This is the same ownership model as PyTorch's autograd engine, just without a separate C++ object for `grad_fn`.
 
 ## Gradient accumulation vs assignment
 
-Gradients always `+=`, never `=`. This is correct because:
+Gradients always `+=` (or `-=` for the subtrahend of `sub`), never `=`. This is correct because:
 
 1. A parameter might be used in multiple places in the graph. Each use adds its contribution.
-2. You might call `backward()` multiple times before `zero_grad()` (useful for gradient accumulation over mini-batches).
+2. You might call `backward()` multiple times before `zero_grad()` (gradient accumulation over mini-batches).
 
 After each optimizer step, call `zero_grad()` to clear the buffers before the next forward pass.
 
